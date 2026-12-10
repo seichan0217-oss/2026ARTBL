@@ -1,0 +1,5 @@
+# Frozen from /group/itdc/tbl/hadron_tbl/Goto/artbl-framework/output/pedestal_sum_5_sigma1/001172/diagnostics/rayraw0/adc_pair_sums_poisson_gamma/adc_pair_sums.tsv
+# ADC calibration used the full waveform (before the 250-410 ns selection).
+reference_ch	partner_ch	status	delta_reference_adc	delta_partner_adc	reference_scale	partner_scale	aligned_partner_peak_adc	paired_entries	reference_only	partner_only	source_run	calibration_model	sum_points
+1	2	ok	214.61845314462676	165.64335396908842	1	1.295665947362294	214.61845314462676	243202	1549	3769	1172	poisson_gamma	5
+5	6	ok	176.15230934568211	144.19000897885911	1	1.2216679268777164	176.15230934568211	245558	1411	1234	1172	poisson_gamma	5

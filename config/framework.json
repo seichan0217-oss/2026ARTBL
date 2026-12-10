@@ -1,0 +1,138 @@
+{
+  "raw_dir": "/group/itdc/tbl/hadron_tbl/2026ARTBL22/rawdata/2026artbl22/data/00",
+  "physics": {
+    "coincidence_ns": 10,
+    "hr_sync_ns": 10,
+    "hr_calibration_ns": 1000,
+    "rayraw_lookback_ns": 4000,
+    "rayraw_stream": "default",
+    "adc_sample_rate_mhz": 75.0,
+    "adc_timestamp_offset_ns": 0.0,
+    "l0_match_window_ns": 4000,
+    "mcppmt_veto_ns": 100,
+    "event_selection": "mcppmt_unique"
+  },
+  "efficiency": {
+    "adc_thresholds": [
+      500,
+      495,
+      500,
+      495
+    ],
+    "adc_lookback_ns": 3000
+  },
+  "tof": {
+    "start": [
+      "adc:13",
+      "adc:14"
+    ],
+    "stop": [
+      "qtc:18"
+    ]
+  },
+  "tof_pairs": {
+    "detectors": [
+      {
+        "name": "tof_1st_40mm",
+        "sides": [
+          "tof_1st_40mm_1",
+          "tof_1st_40mm_2"
+        ]
+      },
+      {
+        "name": "tof_1st_50mm",
+        "sides": [
+          "tof_1st_50mm_1",
+          "tof_1st_50mm_2"
+        ]
+      },
+      {
+        "name": "tof_2nd_50mm",
+        "sides": [
+          "tof_2nd_50mm_1",
+          "tof_2nd_50mm_2"
+        ]
+      },
+      {
+        "name": "tof_1st_120mm",
+        "sides": [
+          "tof_1st_120mm_1",
+          "tof_1st_120mm_2"
+        ]
+      },
+      {
+        "name": "mcppmt",
+        "sides": [
+          "mcppmt"
+        ]
+      }
+    ],
+    "qtc_cuts_ns": {
+      "tof_1st_40mm_1": [
+        null,
+        null
+      ],
+      "tof_1st_40mm_2": [
+        null,
+        null
+      ],
+      "tof_1st_50mm_1": [
+        null,
+        null
+      ],
+      "tof_1st_50mm_2": [
+        null,
+        null
+      ],
+      "tof_2nd_50mm_1": [
+        null,
+        null
+      ],
+      "tof_2nd_50mm_2": [
+        null,
+        null
+      ],
+      "tof_1st_120mm_1": [
+        null,
+        null
+      ],
+      "tof_1st_120mm_2": [
+        null,
+        null
+      ],
+      "mcppmt": [
+        null,
+        null
+      ]
+    },
+    "pair_qtc_cuts_ns": {},
+    "tof_axis": {
+      "bins": 200,
+      "min": -10,
+      "max": 10
+    },
+    "qtc_axis": {
+      "bins": 400,
+      "min": 0,
+      "max": 400
+    },
+    "plots": true,
+    "fit": {
+      "enabled": true,
+      "range_ns": [
+        null,
+        null
+      ],
+      "min_bin_entries": 5,
+      "min_points": 6,
+      "pedestal_ns": 0.0,
+      "fix_pedestal": false,
+      "pedestal_limits_ns": [
+        null,
+        null
+      ]
+    },
+    "fit_by_side": {},
+    "fit_by_pair": {}
+  }
+}

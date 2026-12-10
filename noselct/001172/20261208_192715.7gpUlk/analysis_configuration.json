@@ -1,0 +1,301 @@
+{
+  "hr_channel": 8,
+  "lr_channel": 2,
+  "rayraw_streams": "all",
+  "timestamps": {
+    "arguments": [
+      "--edge",
+      "both"
+    ]
+  },
+  "compare": {
+    "arguments": [
+      "--window-ns",
+      10000
+    ]
+  },
+  "channel_diff": {
+    "boards": [
+      "hr",
+      "lr"
+    ],
+    "arguments": [
+      "--window-ns",
+      1000,
+      "--cross-window-ns",
+      10000,
+      "--bins",
+      200,
+      "--edge",
+      "leading"
+    ],
+    "lr_offset_correction": true,
+    "lr_calibration_window_ns": 1000
+  },
+  "rate_qtc": {
+    "boards": [
+      "hr",
+      "lr"
+    ],
+    "arguments": [
+      "--mode",
+      "both",
+      "--bin-width-s",
+      0.1,
+      "--bins",
+      200,
+      "--qtc-source",
+      "tot",
+      "--max-width-ns",
+      4000,
+      "--rate-hist-min-hz",
+      0,
+      "--qtc-hist-min-ns",
+      0
+    ]
+  },
+  "timestamp_diff": {
+    "arguments": [
+      "--window-ns",
+      10000,
+      "--bins",
+      100
+    ]
+  },
+  "rayraw_pulse_height": {
+    "modes": [
+      "both",
+      "mcppmt"
+    ],
+    "arguments": [
+      "--bins",
+      1024,
+      "--peak-sum-points",
+      7
+    ],
+    "window_ns": 10000,
+    "coincidence_ns": 100
+  },
+  "pedestal": {
+    "arguments": [
+      "--ch",
+      "1,2,5,6",
+      "--skip-empty"
+    ]
+  },
+  "waveforms": {
+    "entries": [
+      0
+    ],
+    "arguments": []
+  },
+  "matched_waveforms": {
+    "arguments": [
+      "--window-ns",
+      10000,
+      "--max-events",
+      10
+    ]
+  },
+  "lr_lookback": {
+    "arguments": [
+      "--window-ns",
+      10000,
+      "--rayraw-window-ns",
+      10000,
+      "--bins",
+      100
+    ]
+  },
+  "interhit_time": {
+    "arguments": [
+      "--tdc",
+      "both",
+      "--edge",
+      "leading",
+      "--bins",
+      200
+    ]
+  },
+  "tof_qtc": {
+    "arguments": [
+      "--start",
+      "hr:2,hr:3",
+      "--stop",
+      "hr:18",
+      "--qtc",
+      "hr:18",
+      "--window-ns",
+      1000,
+      "--hr-sync-window-ns",
+      10
+    ]
+  },
+  "tof_adc": {
+    "arguments": [
+      "--start",
+      "hr:2,hr:3",
+      "--stop",
+      "hr:18",
+      "--adc",
+      13,
+      "--window-ns",
+      1000,
+      "--hr-sync-window-ns",
+      10,
+      "--rayraw-window-ns",
+      4000,
+      "--peak-sum-points",
+      7
+    ]
+  },
+  "adc_qtc": {
+    "arguments": [
+      "--start",
+      "hr:2,hr:3",
+      "--stop",
+      "hr:18",
+      "--adc",
+      13,
+      "--qtc",
+      "hr:18",
+      "--window-ns",
+      1000,
+      "--hr-sync-window-ns",
+      10,
+      "--rayraw-window-ns",
+      4000,
+      "--peak-sum-points",
+      7
+    ]
+  },
+  "legacy_efficiency": {
+    "arguments": [
+      "--lookback-ns",
+      1500,
+      "--window-ns",
+      1000,
+      "--rayraw-window-ns",
+      4000,
+      "--rayraw-adc"
+    ]
+  },
+  "pedestal_sum": {
+    "points": 5,
+    "reference_run": null,
+    "reference_decoded_dir": null,
+    "arguments": [
+      "--fit-min",
+      2400,
+      "--fit-max",
+      2600,
+      "--ch",
+      "1,2,5,6",
+      "--skip-empty"
+    ],
+    "time_slices": 1
+  },
+  "adc_signed_peaks": {
+    "model": "landau",
+    "fit_range": [
+      50,
+      600
+    ],
+    "arguments": [
+      "--ch",
+      "1,2,5,6",
+      "--skip-empty"
+    ],
+    "pedestal_roots": {
+      "rayraw0": "/gpfs/group/itdc/tbl/hadron_tbl/Goto/artbl-framework/output/pedestal_sum_5/001173/diagnostics/rayraw0/pedestal_sum/pedestal_sum.root"
+    }
+  },
+  "adc_pair_sums": {
+    "peak_model": "poisson_gamma",
+    "pairs": [
+      [
+        1,
+        2
+      ],
+      [
+        5,
+        6
+      ]
+    ],
+    "bin_width": 2,
+    "arguments": [
+      "--skip-empty"
+    ],
+    "fixed_scales": "/gpfs/group/itdc/tbl/hadron_tbl/Goto/artbl-framework/config/adc_pair_scales_001172.tsv"
+  },
+  "adc_sample_window_ns": [
+    250.0,
+    400.0
+  ],
+  "adc_sample_rate_mhz": 75.0,
+  "qtc_pair_sums": {
+    "fixed_scales": "/gpfs/group/itdc/tbl/hadron_tbl/Goto/artbl-framework/config/qtc_pair_scales_001172.tsv"
+  },
+  "detector_correlations": {
+    "enabled": true,
+    "qtc_scales": "/gpfs/group/itdc/tbl/hadron_tbl/Goto/artbl-framework/config/qtc_pair_scales_001172.tsv",
+    "tof_axis": {
+      "bins": 200,
+      "min": -10,
+      "max": 10
+    },
+    "qtc_bins": 400,
+    "fit": {
+      "enabled": true,
+      "range_ns": [
+        null,
+        null
+      ],
+      "min_bin_entries": 5,
+      "min_points": 6,
+      "pedestal_ns": 0,
+      "fix_pedestal": false,
+      "pedestal_limits_ns": [
+        null,
+        null
+      ]
+    }
+  },
+  "adc_baseline": {
+    "points": 5,
+    "windows_ns": {
+      "1": [
+        240.0,
+        373.3333333333333
+      ],
+      "2": [
+        253.33333333333334,
+        386.6666666666667
+      ],
+      "5": [
+        293.3333333333333,
+        426.6666666666667
+      ],
+      "6": [
+        253.33333333333334,
+        386.6666666666667
+      ]
+    },
+    "gaussian_fit_range": null,
+    "gaussian_fit_ranges": {}
+  },
+  "adc_pedestal_template": {
+    "pedestal_run": 1173,
+    "stream": "rayraw0",
+    "pedestal_root": null,
+    "fit_range": null,
+    "fit_ranges": {}
+  },
+  "adc_pedestal_subtract": {
+    "pedestal_run": 1173,
+    "stream": "rayraw0",
+    "pedestal_root": null,
+    "fit_range": null,
+    "fit_ranges": {}
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "coordinate_system": {
+    "x_positive": "toward_fence",
+    "y_positive": "toward_zenith",
+    "z_positive": "beam_downstream"
+  },
+  "tdc": {
+    "edge": "leading",
+    "encoding": "common_stop",
+    "count_modulus": 32768,
+    "nominal_tick_ns": 0.8333333333333334,
+    "nominal_tick_source": "Shared RAYRAW-TRG firmware: sys75MHz, 4-bit fine count; deployed bitstream identity unverified"
+  },
+  "calibration": {
+    "origin_reference": "finger_scintillator_center",
+    "reference_run": null,
+    "reference_event_selection": null,
+    "reference_time_definition": "Per-plane TDC location for finger tracks at coordinate zero",
+    "location_estimator": null
+  },
+  "planes": [
+    {
+      "name": "upstream_x",
+      "chamber": "upstream",
+      "coordinate": "x",
+      "stream": "rayraw1",
+      "channel": 25,
+      "drift_velocity_mm_per_ns": 0.04481,
+      "center_mm": 0.0,
+      "active_width_mm": 80.0,
+      "coordinate_sign": null,
+      "t0_tdc_count": null
+    },
+    {
+      "name": "upstream_y",
+      "chamber": "upstream",
+      "coordinate": "y",
+      "stream": "rayraw1",
+      "channel": 13,
+      "drift_velocity_mm_per_ns": 0.0445,
+      "center_mm": 0.0,
+      "active_width_mm": 80.0,
+      "coordinate_sign": null,
+      "t0_tdc_count": null
+    },
+    {
+      "name": "downstream_x",
+      "chamber": "downstream",
+      "coordinate": "x",
+      "stream": "rayraw2",
+      "channel": 25,
+      "drift_velocity_mm_per_ns": 0.04467,
+      "center_mm": 0.0,
+      "active_width_mm": 80.0,
+      "coordinate_sign": null,
+      "t0_tdc_count": null
+    },
+    {
+      "name": "downstream_y",
+      "chamber": "downstream",
+      "coordinate": "y",
+      "stream": "rayraw2",
+      "channel": 13,
+      "drift_velocity_mm_per_ns": 0.0438,
+      "center_mm": 0.0,
+      "active_width_mm": 80.0,
+      "coordinate_sign": null,
+      "t0_tdc_count": null
+    }
+  ],
+  "raw_xy_plot": {
+    "bins": 512
+  },
+  "timestamp_diagnostic": {
+    "mcppmt_hr_channel": 8,
+    "search_half_width_ns": 50000,
+    "dt_bin_width_ns": 100,
+    "offset_core_half_width_ns": 2048,
+    "plot_half_width_ns": 10000,
+    "local_tdc_plot_max_ns": 11000,
+    "local_residual_plot_half_width_ns": 3000
+  },
+  "timestamp_match": {
+    "reference": "MCP-PMT HR ch8",
+    "half_width_ns": 2000,
+    "offset_reference_run": 1172,
+    "offset_subtracted_ns": {
+      "rayraw1": 2933.982421875,
+      "rayraw2": 2934.0048828125
+    },
+    "offset_source": "output/001172/diagnostics/jet_mcppmt_timing/offsets.tsv",
+    "policy": "MCP time order; nearest unused record in each stream; inclusive window; missing DC does not reject physics event"
+  },
+  "internal_tdc_plot": {
+    "bin_width_counts": 16,
+    "display_range_ns": [
+      0,
+      11000
+    ]
+  },
+  "peak_centered_xy_plot": {
+    "bin_width_counts": 64,
+    "display_range_ns": [
+      -2000,
+      2000
+    ],
+    "display_range_mm": [
+      -80,
+      80
+    ],
+    "coordinate_convention": "positive for increasing encoded TDC relative to the peak; detector orientation uncalibrated"
+  }
+}
