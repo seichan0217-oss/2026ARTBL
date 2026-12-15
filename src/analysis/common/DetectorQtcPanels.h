@@ -59,7 +59,7 @@ inline void writeDetectorQtcPanels(const std::vector<DetectorQtcPanelInput>& inp
             if(auto* palette=h->GetListOfFunctions()->FindObject("palette")){h->GetListOfFunctions()->Remove(palette);delete palette;}
             if(side==0&&name==pairs.begin()->first){
                 root.cd();
-                for(const auto* field:{"analysis_input_kind","events_input","physics_events","qtc_positive_required","qtc_validity_definition","build_config","channel_map"})if(auto* object=file.Get(field)) {
+                for(const auto* field:{"analysis_input_kind","events_input","physics_events","qtc_positive_required","qtc_validity_definition","build_config","channel_map","detector_mip_policy","detector_mip_basis","max_mip","mip_cut_definition","summed_mip_definition","mip_fit_root","mip_fit_events_input","high_mip_definition"})if(auto* object=file.Get(field)) {
                     if(auto* tree=dynamic_cast<TTree*>(object)){auto* copy=tree->CloneTree();detectorQtcWrite(*copy);delete copy;}
                     else detectorQtcWrite(*object);
                 }
@@ -86,7 +86,8 @@ inline void writeDetectorQtcPanels(const std::vector<DetectorQtcPanelInput>& inp
             title.SetTextSize(.015);
             const bool physics=files[0]->Get<TNamed>("events_input")!=nullptr;
             const auto* positive=files[0]->Get<TParameter<int>>("qtc_positive_required");
-            const std::string selection=positive&&positive->GetVal()?"QTC > 0; no further QTC/TOF cuts":"No extra QTC/TOF cuts";
+            const auto* mipPolicy=files[0]->Get<TNamed>("detector_mip_policy");
+            const std::string selection=mipPolicy&&std::string(mipPolicy->GetTitle())!="none"?"QTC > 0; detector MIP selection: "+std::string(mipPolicy->GetTitle()):(positive&&positive->GetVal()?"QTC > 0; no further QTC/TOF cuts":"No extra QTC/TOF cuts");
             title.DrawLatex(.02,.948,(std::string(physics?"Saved physics events   ":"Decoded ROOT diagnostic   ")+"TOF = stop mean TDC - start mean TDC   Fit: a+b/sqrt(corrected QTC-pedestal)   "+selection).c_str());
             TPad panels("detector_qtc_pads","",0,0,1,.935);panels.Draw();panels.Divide(2,2);
             for(unsigned side=0;side<2;++side)for(unsigned after=0;after<2;++after) {

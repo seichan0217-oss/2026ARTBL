@@ -49,6 +49,7 @@ std::string commandText(const Words& values);
 const Words& coreAnalyses();
 const Words& diagnosticAnalyses();
 Words selectAnalyses(const std::string& selection);
+Words analysesForMode(const std::string& selection, bool fromEvents);
 Json fitDefaults();
 Json checkedFit(const Json& value, const Json& base = Json());
 Json normalizeTofPairs(Json value = Json());
@@ -79,7 +80,7 @@ struct Args {
     fs::path config, output, decoded, raw, analysisConfig;
     bool fromEvents = false, dryRun = false, list = false, help = false;
     bool adcTimeAxisExplicit = false;
-    std::string adcTimeSource = "physics", adcPeakSource = "rayraw", adcBaselineSource = "physics";
+    std::string adcTimeSource = "rayraw", adcPeakSource = "rayraw", adcBaselineSource = "rayraw";
     std::string analysis = "both", adcTimeAxis = "l0", adcTimeChannels, qtcModel = "landau", adcModel;
     std::optional<double> adcTimeBinWidth, fixedGain;
     double qtcBinWidth = 2;

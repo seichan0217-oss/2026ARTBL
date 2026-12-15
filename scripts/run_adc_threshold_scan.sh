@@ -15,7 +15,7 @@ export ARTBL_ROOT=/sw/packages/root/6.32.04
 export LD_LIBRARY_PATH="$ARTBL_ROOT/lib:${LD_LIBRARY_PATH:-}"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 sha256sum "$scan/reference/calibration_pairs_1172.root" "$scan/$rid/adc_baseline/adc_baseline.root" > "$control/source_hashes/$rid.sha256"
-"$control/runtime/build/artbl" "$run" --analysis adc_threshold_efficiency --analysis-config "$control/analysis.json" --config "$control/framework.json" --output-dir "$scan"
+"$control/runtime/build/artbl" "$run" --from-events --analysis adc_threshold_efficiency --analysis-config "$control/analysis.json" --config "$control/framework.json" --output-dir "$scan"
 sha256sum --check "$control/source_hashes/$rid.sha256"
 for file in adc_threshold_efficiency.root thresholds.tsv efficiency.tsv adc_threshold_ch1_ch2.png adc_threshold_ch1_ch2.pdf adc_threshold_ch5_ch6.png adc_threshold_ch5_ch6.pdf adc_threshold_ch1_ch2_linear.png adc_threshold_ch1_ch2_linear.pdf adc_threshold_ch5_ch6_linear.png adc_threshold_ch5_ch6_linear.pdf; do
     [[ -s "$scan/$rid/adc_threshold_efficiency/$file" ]] || { echo "Missing output: $rid/$file" >&2; exit 1; }

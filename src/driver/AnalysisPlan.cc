@@ -103,6 +103,7 @@ namespace artbl::cli {
             if(name=="channel_diff"&&board=="hr"&&c[name]["lr_offset_correction"].get<bool>())append(values,{"--lr-offset-correction","--lr-calibration-window-ns",text(c[name]["lr_calibration_window_ns"])});
             add(name+"_"+board,name=="channel_diff"?"plot_ch_diff":"plot_rate_qtc",values,name);
         }
+        if(has(selected,"pmt_qtc_qtc"))add("pmt_qtc_qtc","plot_pmt_qtc_qtc",{amaneq.string(),(output/"pmt_qtc_qtc").string()},"pmt_qtc_qtc");
         if(has(selected,"interhit_time"))add("interhit_time","plot_interhit_time",{amaneq.string(),(output/"interhit_time").string()},"interhit_time");
         for(const auto& name:Words{"lr_lookback","legacy_efficiency"})if(has(selected,name)) {
             Words values{amaneq.string(),(output/name).string()};

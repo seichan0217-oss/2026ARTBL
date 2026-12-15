@@ -1,5 +1,6 @@
 #pragma once
 #include "HistogramLegend.h"
+#include "QtcCorrelationPlots.h"
 #include "DetectorQtcPanels.h"
 #include "FixedPairScales.h"
 #include <memory>
@@ -35,12 +36,7 @@ inline void writeEventQtcCorrelations(const std::vector<EventQtcPairRow>& rows,
     detectorQtcWrite(TNamed("selection_definition","Both detectors' TDCs and all constituent QTCs present within the same event_entry; each QTC > 0; no additional QTC/TOF/ADC cuts; unrelated detector does not veto"));
     detectorQtcWrite(TNamed("qtc_definition","TOF: PMT1 + fixed reference scale * PMT2; MCP-PMT: one unscaled QTC"));
     for(const auto* key:{"channel_map","build_config"})if(auto* tree=sourceFile.Get<TTree>(key)){root.cd();auto* copy=tree->CloneTree();detectorQtcWrite(*copy);delete copy;}
-    if(plots){
-        gStyle->SetPalette(kBird);TCanvas canvas("event_qtc_qtc","Event QTC-QTC",1000,850);canvas.SetMargin(.14,.17,.13,.10);canvas.SetLogz();
-        h.SetTitle((name+"   N="+std::to_string(rows.size())).c_str());h.SetMinimum(.5);h.Draw("COLZ");
-        saveHistogramCanvas(canvas, output.file(name+"__qtc_qtc.png").c_str());saveHistogramCanvas(canvas, output.file(name+"__qtc_qtc.pdf").c_str());
-        root.cd();detectorQtcWrite(canvas);
-    }
+    if(plots)saveEventQtcCorrelationPlots(h,name,output,&root);
     root.Close();if(root.TestBit(TFile::kWriteError))throw std::runtime_error("QTC-QTC ROOT write failed");output.publish();
 
     // The diagnostic gates reproduce the original tail check; they never change the event selection.

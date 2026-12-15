@@ -18,24 +18,24 @@ fs::path projectDirectory() {
 }
 void help() {
     std::cout << R"(Usage: artbl RUN [options]
-Build and analyze 2026 Ar-TBL events. Existing JSON configurations are supported.
+Analyze 2026 Ar-TBL data. Build events separately with ./build/build_events RUN.
   --config FILE                 Framework configuration
   --output-dir DIR              Result root containing six-digit run folders
   --decoded-dir DIR             Read decoded ROOT in DIR/<run>
   --raw-dir DIR                 Override configured raw input directory
-  --from-events                 Reanalyze saved physical events
-  --analysis NAMES              both (default), all, diagnostics, or comma-separated names
+  --from-events                 Physical-event input; omitted = unselected decoded data
+  --analysis NAMES              both (default, needs --from-events), all, diagnostics, or comma-separated names
   --analysis-config FILE        Analysis configuration
   --adc-sum-points N            Odd sample count for adc_peak_sums
-  --adc-time-source SOURCE      physics (default) or rayraw (pedestal runs)
+  --adc-time-source SOURCE      Compatibility option; must agree with --from-events
   --adc-time-axis AXIS          l0, sample, run, or index
   --adc-time-bin-width WIDTH    ADC time/index histogram bin width
   --adc-time-channels CHS       Comma-separated ADC channels
   --qtc-fit-model MODEL         landau or poisson_landau
   --qtc-bin-width WIDTH         QTC histogram bin width in ns
   --qtc-fit-range CH MIN MAX    Per-channel range in ns; repeatable
-  --adc-baseline-source SOURCE  physics (default) or rayraw (pedestal runs)
-  --adc-peak-source SOURCE      rayraw (default) or physics (saved event waveforms)
+  --adc-baseline-source SOURCE  Compatibility option; must agree with --from-events
+  --adc-peak-source SOURCE      Compatibility option; must agree with --from-events
   --adc-peak-model MODEL        landau, gamma, gaussian, poisson_gaussian, poisson_gamma
   --adc-peak-fixed-gain GAIN    Fixed Poisson-Gaussian gain
   --pedestal-time-slices N      Equal-count time-ordered partitions of pedestal_sum
@@ -108,7 +108,12 @@ int driverMain(const Words& argv) {
         if (args.help) { help(); return 0; }
         if (args.list) {
             const auto joined = [](const Words& values) { std::string result; for (const auto& value : values) { if (!result.empty()) result += ", "; result += value; } return result; };
-            std::cout << "Physics events: " << joined(coreAnalyses()) << "\nDecoded ROOT diagnostics: " << joined(diagnosticAnalyses()) << "\nScan positions: artbl map [positions.tsv]\n"; return 0;
+            std::cout << "With --from-events: " << joined(analysesForMode("all",true))
+                      << "\nWithout --from-events: " << joined(analysesForMode("all",false))
+                      << "\n'all' selects only analyses supported by the chosen input mode."
+                      << "\nUnsupported explicit combinations fail before starting any job."
+                      << "\nBuild events: ./build/build_events RUN"
+                      << "\nScan positions: artbl map [positions.tsv]\n"; return 0;
         }
         applyOverrides(args);
         const auto config = loadFramework(args.config);

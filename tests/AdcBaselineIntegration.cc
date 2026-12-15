@@ -1,3 +1,4 @@
+#include "Driver.h"
 #include <TFile.h>
 #include <TH1D.h>
 #include <TTree.h>
@@ -86,9 +87,37 @@ void checkOutput(const fs::path& path,bool physics){
  require(f.Get<TParameter<Long64_t>>("input_entries")->GetVal()==(physics?9:10),"input count wrong");
  require(f.Get<TParameter<Long64_t>>("rayraw_matched_entries")->GetVal()==(physics?8:10),"match count wrong");
 }
-int main(int argc,char** argv){if(argc!=2)return 1;std::string name="/tmp/artbl-adc-baseline.XXXXXX";if(!mkdtemp(name.data()))return 1;fs::path dir(name);
+int main(int argc,char** argv){if(argc!=2&&argc!=4)return 1;std::string name="/tmp/artbl-adc-baseline.XXXXXX";if(!mkdtemp(name.data()))return 1;fs::path dir(name);
  try{
   fixture(dir/"rayraw.root",false);fixture(dir/"events.root",true);
+  if(argc==4){
+   using artbl::cli::Json;
+   const fs::path project=fs::absolute(argv[3]);setenv("ARTBL_PROJECT_DIR",project.c_str(),1);
+   auto config=artbl::cli::readJson(project/"config/analysis.json");
+   config["rayraw_streams"]=Json::array({"rayraw0"});config["adc_baseline"]["plots"]=false;
+   config["adc_baseline"]["windows_samples"]=Json::object();
+   for(unsigned c=0;c<channels.size();++c)config["adc_baseline"]["windows_samples"][std::to_string(channels[c])]=Json::array({first[c],last[c]});
+   artbl::cli::writeJson(dir/"analysis.json",config);
+   const auto decoded=dir/"decoded/001172",out=dir/"results/001172";
+   fs::create_directories(decoded);fs::create_directories(out/"events/physics");
+   fs::copy_file(dir/"rayraw.root",decoded/"rayraw0_run001172.tree.root");
+   fs::copy_file(dir/"events.root",out/"events/physics/events.root");
+   const auto run=[&](bool physics){
+    artbl::cli::Words args{argv[2],"1172","--analysis","adc_baseline","--output-dir",(dir/"results").string(),"--analysis-config",(dir/"analysis.json").string()};
+    if(physics)args.push_back("--from-events");else args.insert(args.end(),{"--decoded-dir",(dir/"decoded").string()});
+    const auto log=dir/(physics?"physics.log":"rayraw.log");artbl::cli::writeText(log,"");
+    const auto status=artbl::cli::launch(args,log);
+    if(status){std::ifstream text(log);std::cerr<<text.rdbuf();}
+    require(status==0,"real CLI mode failed; see "+dir.string());
+   };
+   run(false);checkOutput(out/"diagnostics/rayraw0/adc_baseline",false);
+   // No manifest, AMANEQ or decoded input may be needed for event mode.
+   fs::remove_all(dir/"decoded");fs::remove(out/"inputs.json");
+   run(true);checkOutput(out/"adc_baseline",true);
+   {TFile raw((out/"diagnostics/rayraw0/adc_baseline/adc_baseline.root").c_str());TFile physics((out/"adc_baseline/adc_baseline.root").c_str());
+    require(std::string(raw.Get<TNamed>("input_source")->GetTitle())=="rayraw"&&std::string(physics.Get<TNamed>("input_source")->GetTitle())=="physics","CLI metadata mode mismatch");}
+   fs::remove_all(dir);std::cout<<"Real CLI: raw 10 rows/5 valid sums and physical 9 events/4 valid sums per ch verified\n";return 0;
+  }
   auto bytes=fs::file_size(dir/"events.root");auto modified=fs::last_write_time(dir/"events.root");
   require(execute(argv[1],dir/"rayraw.root",dir/"raw","rayraw")==0,"RAYRAW baseline analysis failed");checkOutput(dir/"raw",false);
   require(execute(argv[1],dir/"events.root",dir/"physics","physics")==0,"physics baseline analysis failed");checkOutput(dir/"physics",true);

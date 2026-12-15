@@ -15,9 +15,10 @@ mkdir -p "$status_dir"
 rm -f "$status_dir/$rid.done" "$status_dir/$rid.failed"
 trap 'status=$?; if ((status)); then printf "%s\n" "$status" > "$status_dir/$rid.failed"; fi' EXIT
 common=("$run" --config "$scan_dir/config/framework.json" --analysis-config "$scan_dir/config/analysis.json" --decoded-dir /group/itdc/tbl/hadron_tbl/Goto/goto/output --output-dir "$scan_dir")
+[[ -s "$scan_dir/$rid/events/physics/events.root" ]] || { echo "Build physical events for run $run in $scan_dir before submitting this analysis job; automatic event building is disabled." >&2; exit 2; }
+"$cli" "${common[@]}" --from-events --analysis adc_baseline
 "$cli" "${common[@]}" --analysis adc_baseline
-"$cli" "${common[@]}" --analysis adc_baseline --adc-baseline-source rayraw
-"$cli" "${common[@]}" --analysis adc_baseline_pair_sums
+"$cli" "${common[@]}" --from-events --analysis adc_baseline_pair_sums
 [[ -s "$scan_dir/$rid/adc_baseline_pair_sums/efficiency.tsv" ]]
 rm -f "$status_dir/$rid.failed"
 touch "$status_dir/$rid.done"

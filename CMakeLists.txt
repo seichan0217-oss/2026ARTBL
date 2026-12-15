@@ -16,6 +16,8 @@ target_link_libraries(decode_raw PRIVATE artbl_time ROOT::Hist)
 
 add_executable(build_events src/eventbuild/BuildEvents.cc)
 target_link_libraries(build_events PRIVATE artbl_time)
+target_compile_definitions(build_events PRIVATE ARTBL_EVENT_PROJECT_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}")
+add_dependencies(build_events decode_raw)
 
 add_executable(analyze_efficiency src/analysis/AnalyzeEfficiency.cc)
 target_link_libraries(analyze_efficiency PRIVATE artbl_time ROOT::Hist ROOT::Gpad)
@@ -24,6 +26,11 @@ add_executable(analyze_tof src/analysis/AnalyzeTof.cc)
 target_link_libraries(analyze_tof PRIVATE artbl_time ROOT::Hist ROOT::Gpad)
 
 include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_build_event_run tests/BuildEventRunTest.cc)
+    target_link_libraries(test_build_event_run PRIVATE artbl_time)
+    add_test(NAME build_event_run COMMAND test_build_event_run)
+endif()
 if(BUILD_TESTING)
     add_executable(test_histogram_legend tests/HistogramLegendTest.cc)
     target_include_directories(test_histogram_legend PRIVATE src/analysis/common)
@@ -34,6 +41,9 @@ if(BUILD_TESTING)
     add_executable(test_mcppmt_unique tests/McppmtUniqueSelection.cc)
     target_link_libraries(test_mcppmt_unique PRIVATE artbl_time)
     add_test(NAME mcppmt_unique_selection COMMAND test_mcppmt_unique)
+    add_executable(test_mcppmt_pileup tests/McppmtPileupIntegration.cc)
+    target_link_libraries(test_mcppmt_pileup PRIVATE ROOT::TreePlayer ROOT::RIO)
+    add_test(NAME mcppmt_pileup_integration COMMAND test_mcppmt_pileup $<TARGET_FILE:build_events>)
 endif()
 
 # Standalone quick diagnostics, sharing the framework clock and ROOT readers.
@@ -64,6 +74,9 @@ target_link_libraries(plot_ch_diff PRIVATE artbl_time ROOT::Gpad ROOT::Hist)
 add_executable(plot_rate_qtc src/analysis/diagnostics/PlotHrRateQtc.cc)
 target_include_directories(plot_rate_qtc PRIVATE src/analysis/common)
 target_link_libraries(plot_rate_qtc PRIVATE artbl_time ROOT::Gpad ROOT::Hist)
+add_executable(plot_pmt_qtc_qtc src/analysis/diagnostics/PlotPmtQtcQtc.cc)
+target_include_directories(plot_pmt_qtc_qtc PRIVATE src/analysis/common)
+target_link_libraries(plot_pmt_qtc_qtc PRIVATE artbl_time ROOT::Gpad ROOT::Hist)
 add_executable(plot_tof_qtc src/analysis/diagnostics/PlotTofQtc.cc)
 target_include_directories(plot_tof_qtc PRIVATE src/analysis/common)
 target_link_libraries(plot_tof_qtc PRIVATE artbl_time ROOT::Gpad ROOT::Hist)
@@ -302,6 +315,18 @@ add_executable(plot_jet_xy_centered src/analysis/diagnostics/PlotJetXYCentered.c
 target_include_directories(plot_jet_xy_centered PRIVATE src/io ${ARTBL_JSON_INCLUDE_DIR})
 target_link_libraries(plot_jet_xy_centered PRIVATE ROOT::RIO ROOT::Hist ROOT::Gpad ROOT::TreePlayer)
 
+add_executable(plot_jet_finger_timing src/analysis/diagnostics/PlotJetFingerTiming.cc)
+target_include_directories(plot_jet_finger_timing PRIVATE src/io ${ARTBL_JSON_INCLUDE_DIR})
+target_link_libraries(plot_jet_finger_timing PRIVATE ROOT::RIO ROOT::Hist ROOT::Gpad ROOT::TreePlayer)
+
+add_executable(plot_jet_first_hit src/analysis/diagnostics/PlotJetFirstHit.cc)
+target_include_directories(plot_jet_first_hit PRIVATE src/io ${ARTBL_JSON_INCLUDE_DIR})
+target_link_libraries(plot_jet_first_hit PRIVATE ROOT::RIO ROOT::Hist ROOT::Gpad ROOT::TreePlayer)
+
+add_executable(survey_jet_channels src/analysis/diagnostics/SurveyJetChannels.cc)
+target_include_directories(survey_jet_channels PRIVATE src/io ${ARTBL_JSON_INCLUDE_DIR})
+target_link_libraries(survey_jet_channels PRIVATE ROOT::RIO ROOT::Hist ROOT::Gpad ROOT::TreePlayer)
+
 add_library(artbl_driver STATIC
     src/driver/Configuration.cc src/driver/TofConfig.cc src/driver/AnalysisPlan.cc
     src/driver/Process.cc src/driver/Arguments.cc src/driver/Execute.cc src/driver/Main.cc)
@@ -318,6 +343,8 @@ add_custom_command(TARGET artbl_cli POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E create_symlink "build/artbl" "${CMAKE_CURRENT_SOURCE_DIR}/artbl"
     COMMENT "Link ./artbl to the C++ driver")
 if(BUILD_TESTING)
+    target_link_libraries(test_adc_baseline PRIVATE artbl_driver)
+    add_test(NAME driver_adc_input_modes COMMAND test_adc_baseline $<TARGET_FILE:analyze_adc_baseline> $<TARGET_FILE:artbl_cli> ${CMAKE_CURRENT_SOURCE_DIR})
     add_executable(test_driver_configuration tests/DriverConfiguration.cc)
     target_link_libraries(test_driver_configuration PRIVATE artbl_driver)
     add_test(NAME driver_configuration COMMAND test_driver_configuration ${CMAKE_CURRENT_SOURCE_DIR})
@@ -361,6 +388,39 @@ if(BUILD_TESTING)
     target_include_directories(test_jet_xy_centered PRIVATE ${ARTBL_JSON_INCLUDE_DIR})
     target_link_libraries(test_jet_xy_centered PRIVATE ROOT::RIO ROOT::Hist ROOT::Tree)
     add_test(NAME jet_xy_centered_integration COMMAND test_jet_xy_centered $<TARGET_FILE:plot_jet_xy_centered> ${CMAKE_CURRENT_SOURCE_DIR}/config/drift_chambers.json)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(test_jet_finger_timing tests/JetFingerTimingIntegration.cc)
+    target_include_directories(test_jet_finger_timing PRIVATE ${ARTBL_JSON_INCLUDE_DIR})
+    target_link_libraries(test_jet_finger_timing PRIVATE ROOT::RIO ROOT::Hist ROOT::Tree)
+    add_test(NAME jet_finger_timing_integration COMMAND test_jet_finger_timing $<TARGET_FILE:plot_jet_finger_timing> ${CMAKE_CURRENT_SOURCE_DIR}/config/drift_chambers.json)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(test_jet_first_hit tests/JetFirstHitIntegration.cc)
+    target_include_directories(test_jet_first_hit PRIVATE ${ARTBL_JSON_INCLUDE_DIR})
+    target_link_libraries(test_jet_first_hit PRIVATE ROOT::RIO ROOT::Hist ROOT::Tree ROOT::TreePlayer)
+    add_test(NAME jet_first_hit_integration COMMAND test_jet_first_hit $<TARGET_FILE:plot_jet_first_hit> ${CMAKE_CURRENT_SOURCE_DIR}/config/drift_chambers.json)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(test_jet_channel_survey tests/JetChannelSurveyIntegration.cc)
+    target_include_directories(test_jet_channel_survey PRIVATE ${ARTBL_JSON_INCLUDE_DIR})
+    target_link_libraries(test_jet_channel_survey PRIVATE ROOT::RIO ROOT::Hist ROOT::TreePlayer)
+    add_test(NAME jet_channel_survey_integration COMMAND test_jet_channel_survey $<TARGET_FILE:survey_jet_channels> ${CMAKE_CURRENT_SOURCE_DIR}/config/drift_chambers.json)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(test_pmt_qtc_unselected tests/PmtQtcUnselectedIntegration.cc)
+    target_link_libraries(test_pmt_qtc_unselected PRIVATE ROOT::TreePlayer ROOT::Hist ROOT::RIO)
+    add_test(NAME pmt_qtc_unselected_integration COMMAND test_pmt_qtc_unselected $<TARGET_FILE:plot_pmt_qtc_qtc>)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(test_event_payload tests/EventPayloadIntegration.cc)
+    target_link_libraries(test_event_payload PRIVATE ROOT::TreePlayer ROOT::RIO)
+    add_test(NAME event_payload_integration COMMAND test_event_payload $<TARGET_FILE:build_events>)
 endif()
 
 # A common entry point consumes output-format arguments before each tool's own parser.

@@ -1,5 +1,6 @@
 #include "AdcPeakFit.h"
 #include <TFile.h>
+#include <TH2D.h>
 #include <TTree.h>
 #include <TTreeReader.h>
 #include <TTreeReaderValue.h>
@@ -46,12 +47,29 @@ int main(int argc,char** argv){
         const auto bytes=fs::file_size(dir/"events.root");const auto date=fs::last_write_time(dir/"events.root");
         require(execute(argv[1],dir/"events.root",dir/"fits.root",dir/"output")==0,"pair analysis failed");
         TFile out((dir/"output/qtc_pair_sums.root").c_str());TFile fits((dir/"fits.root").c_str());
-        std::map<unsigned,unsigned> index;std::array<double,4> scales{};std::array<std::unique_ptr<TH1D>,4> audit;
+        std::map<unsigned,unsigned> index;std::array<double,4> scales{};std::array<std::unique_ptr<TH1D>,4> audit;std::array<std::unique_ptr<TH2D>,4> correlations;
         for(unsigned p=0;p<4;++p){index[channels[p][0]]=p;const auto* a=fits.Get<TF1>(("landau_ch"+std::to_string(channels[p][0])).c_str());const auto* b=fits.Get<TF1>(("landau_ch"+std::to_string(channels[p][1])).c_str());scales[p]=a->GetParameter(1)/b->GetParameter(1);const auto* saved=out.Get<TParameter<double>>((names[p]+"__partner_scale").c_str());require(saved&&std::abs(saved->GetVal()-scales[p])<1e-12,"wrong scaling coefficient");auto* h=out.Get<TH1D>((names[p]+"__qtc_pair_sum").c_str());require(h,"missing sum spectrum");audit[p].reset(static_cast<TH1D*>(h->Clone(("audit"+std::to_string(p)).c_str())));audit[p]->SetDirectory(nullptr);audit[p]->Reset();}
         TTreeReader rows("qtc_pair_sums",&out);TTreeReaderValue<Long64_t> entry(rows,"event_entry"),event(rows,"event_number");TTreeReaderValue<UInt_t> ref(rows,"reference_ch"),partner(rows,"partner_ch");TTreeReaderValue<Double_t> q1(rows,"reference_qtc_ns"),q2(rows,"partner_qtc_ns"),scaled(rows,"partner_scaled_qtc_ns"),sum(rows,"sum_qtc_ns");std::set<std::pair<Long64_t,unsigned>> seen;unsigned count=0;
         while(rows.Next()){require(*entry>=0&&*entry<Long64_t(expected.size()),"bad event entry");const auto& frame=expected[*entry];const unsigned p=index.at(*ref);require(*event==frame.id&&*partner==channels[p][1]&&seen.emplace(*entry,p).second,"event mismatch/duplicate pair");require(frame.valid[*ref]&&frame.valid[*partner]&&std::isfinite(frame.q[*partner])&&frame.q[*ref]>0&&frame.q[*partner]>0,"invalid/missing event included");const double value=frame.q[*ref]+scales[p]*frame.q[*partner];require(std::abs(*q1-frame.q[*ref])<1e-12&&std::abs(*q2-frame.q[*partner])<1e-12&&std::abs(*scaled-scales[p]*frame.q[*partner])<1e-10&&std::abs(*sum-value)<1e-10,"incorrect event sum");audit[p]->Fill(value);++count;}
         require(rows.GetEntryStatus()==TTreeReader::kEntryBeyondEnd&&count==20000,"lost positive events or retained zero/missing values");
         for(unsigned p=0;p<4;++p){auto* h=out.Get<TH1D>((names[p]+"__qtc_pair_sum").c_str());for(int b=0;b<=h->GetNbinsX()+1;++b)require(h->GetBinContent(b)==audit[p]->GetBinContent(b),"wrong histogram bins");}
+        require(out.Get<TNamed>("pmt_qtc_qtc_definition"),"missing raw PMT correlation definition");
+        for(unsigned p=0;p<4;++p){
+            auto* h=out.Get<TH2D>((names[p]+"__pmt_qtc_qtc").c_str());
+            require(h&&h->GetEntries()==5000&&h->Integral()==5000,"PMT correlation lost pairs or kept zero/missing QTC");
+            require(h->GetXaxis()->GetBinWidth(1)==2&&h->GetYaxis()->GetBinWidth(1)==2,"correlation bin width not inherited");
+            require(std::string(h->GetXaxis()->GetTitle()).find("ch"+std::to_string(channels[p][0]))!=std::string::npos&&std::string(h->GetYaxis()->GetTitle()).find("ch"+std::to_string(channels[p][1]))!=std::string::npos,"wrong PMT correlation channel labels");
+            correlations[p].reset(static_cast<TH2D*>(h->Clone(("expected_raw_pmt"+std::to_string(p)).c_str())));
+            correlations[p]->SetDirectory(nullptr);correlations[p]->Reset();
+            for(const auto& frame:expected){
+                const auto a=channels[p][0],b=channels[p][1];
+                if(frame.valid[a]&&frame.valid[b]&&std::isfinite(frame.q[a])&&std::isfinite(frame.q[b])&&frame.q[a]>0&&frame.q[b]>0)
+                    correlations[p]->Fill(frame.q[a],frame.q[b]);
+            }
+            for(int b=0;b<h->GetNcells();++b)require(h->GetBinContent(b)==correlations[p]->GetBinContent(b),"PMT correlation joined different events, swapped channels, or scaled raw QTC");
+            require(std::abs(h->GetCorrelationFactor()-correlations[p]->GetCorrelationFactor())<1e-12,"wrong raw QTC correlation coefficient");
+        }
+        {std::ifstream table(dir/"output/pmt_qtc_qtc_summary.tsv");std::string line;unsigned lines=0;while(std::getline(table,line))++lines;require(lines==5,"missing four-detector correlation summary");}
         out.Close();fits.Close();
         require(fs::file_size(dir/"events.root")==bytes&&fs::last_write_time(dir/"events.root")==date,"source events changed");
         fs::copy_file(dir/"events.root",dir/"different.root");require(execute(argv[1],dir/"different.root",dir/"fits.root",dir/"bad_source")!=0&&!fs::exists(dir/"bad_source"),"provenance mismatch accepted");
@@ -60,12 +78,16 @@ int main(int argc,char** argv){
         require(execute(argv[1],dir/"different.root",dir/"missing.root",dir/"fixed_output",dir/"fixed.tsv")==0,"fixed gains rejected different run/no target fit");
         {TFile frozen((dir/"fixed_output/qtc_pair_sums.root").c_str());
             const auto* mode=frozen.Get<TNamed>("scale_mode");require(mode&&std::string(mode->GetTitle())=="fixed_reference"&&frozen.Get<TNamed>("fixed_scales_tsv"),"missing frozen calibration metadata");require(frozen.Get<TParameter<int>>("qtc_positive_required")->GetVal()==1,"missing positive QTC policy");
+            for(unsigned p=0;p<4;++p){
+                auto* h=frozen.Get<TH2D>((names[p]+"__pmt_qtc_qtc").c_str());require(h&&h->GetNcells()==correlations[p]->GetNcells(),"fixed-scale mode changed raw correlation axes");
+                for(int b=0;b<h->GetNcells();++b)require(h->GetBinContent(b)==correlations[p]->GetBinContent(b),"gain=3 changed the unscaled PMT correlation");
+            }
             TTreeReader r("qtc_pair_sums",&frozen);TTreeReaderValue<Double_t> a(r,"reference_qtc_ns"),b(r,"partner_qtc_ns"),sum(r,"sum_qtc_ns"),gain(r,"partner_scale");unsigned count=0;
             while(r.Next()){require(*gain==3&&std::abs(*sum-(*a+3*(*b)))<1e-10,"frozen QTC gain was refitted/incorrect");++count;}require(count==20000,"frozen mode changed event selection");}
         {std::ofstream bad(dir/"bad_fixed.tsv");bad<<"reference_ch\tpartner_ch\tstatus\treference_scale\tpartner_scale\tsource_run\n17\t9\tok\t1\t-2\t1172\n";}
         require(execute(argv[1],dir/"different.root",dir/"missing.root",dir/"bad_fixed",dir/"bad_fixed.tsv")!=0&&!fs::exists(dir/"bad_fixed"),"negative fixed gain accepted");
         {TFile modified((dir/"fits.root").c_str(),"UPDATE");auto* h=modified.Get<TH1D>("qtc_ch17");h->AddBinContent(1);h->Write("qtc_ch17",TObject::kOverwrite);}
         require(execute(argv[1],dir/"events.root",dir/"fits.root",dir/"stale")!=0&&!fs::exists(dir/"stale"),"stale calibration published");
-        fs::remove_all(dir);std::cout<<"QTC pair sums: mapping, event identity, sums, zeros, missing hits and calibration checks passed\n";return 0;
+        fs::remove_all(dir);std::cout<<"QTC pair sums: mapping, event identity, sums, raw PMT correlations, gain independence, zeros, missing hits and calibration checks passed\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<"; fixtures "<<dir<<'\n';return 1;}
 }

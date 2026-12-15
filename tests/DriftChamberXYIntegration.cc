@@ -18,7 +18,7 @@ try{
  ch={25};tdc={110};overflow=false;++number;++stamp;t.Fill();
  ch={25,13};tdc={120,220};++number;++stamp;t.Fill();t.Write();t.SetDirectory(nullptr);f.Close();}
  auto pid=fork();require(pid>=0,"fork");if(!pid){execl(argv[1],argv[1],argv[2],(dir/"rayraw1.root").c_str(),(dir/"rayraw2.root").c_str(),(dir/"output").c_str(),nullptr);_exit(127);}int status;waitpid(pid,&status,0);require(WIFEXITED(status)&&WEXITSTATUS(status)==0,"DC plot command failed");
- TFile f((dir/"output/drift_chamber_xy.root").c_str());require(!f.IsZombie(),"output ROOT missing");const double tick=f.Get<TParameter<double>>("nominal_tdc_tick_ns")->GetVal();require(std::abs(tick-1000./75/16)<1e-12,"nominal tick");
+ TFile f((dir/"output/drift_chamber_xy.root").c_str());require(!f.IsZombie(),"output ROOT missing");const double tick=f.Get<TParameter<double>>("nominal_tdc_tick_ns")->GetVal();require(std::abs(tick-0.625)<1e-12,"nominal tick");
  for(const std::string chamber:{"upstream","downstream"}){
  auto* h=f.Get<TH2D>((chamber+"_xy_tdc_counts").c_str());auto* ns=f.Get<TH2D>((chamber+"_xy_tdc_ns").c_str());require(h&&ns&&h->GetEntries()==7&&h->Integral()==7&&ns->GetEntries()==7,"same-record Cartesian pairing, empty-plane or overflow handling incorrect");
  require(std::abs(h->GetMean(1)-(100*3.+102*3.+120)/7)<1e-10,"wrong X channel or hit pairing");require(std::abs(h->GetMean(2)-(2.*(200+202+204)+220)/7)<1e-10,"wrong Y channel or hit pairing");require(std::abs(ns->GetMean(1)-h->GetMean(1)*tick)<1e-10&&std::abs(ns->GetMean(2)-h->GetMean(2)*tick)<1e-10,"ns conversion differs from nominal tick");

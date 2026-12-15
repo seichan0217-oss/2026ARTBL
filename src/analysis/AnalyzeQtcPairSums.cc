@@ -2,6 +2,7 @@
 #include "DetailedPlot.h"
 #include "FixedPairScales.h"
 #include <TFitResult.h>
+#include <TH2D.h>
 #include <TF1.h>
 #include <TNamed.h>
 #include <TParameter.h>
@@ -26,12 +27,35 @@ struct Pair {
     Long64_t referenceOnly=0,partnerOnly=0,neither=0;
     std::array<std::vector<double>,4> values; // reference, original partner, scaled partner, sum
     std::array<std::unique_ptr<TH1D>,4> histograms;
+    std::unique_ptr<TH2D> pmtCorrelation;
 };
 void write(const TObject& object){if(object.Write()<=0)throw std::runtime_error("cannot write ROOT object");}
 std::unique_ptr<TH1D> histogram(const std::string& name,double high,double width,const std::vector<double>& values){
     const double bins=std::max(1.,std::floor(high/width)+1);
     if(!std::isfinite(bins)||bins>1000000)throw std::runtime_error("QTC sum histogram too large; increase bin width");
     auto h=std::make_unique<TH1D>(name.c_str(),";Scaled QTC [ns in PMT1 units];Paired physical events / bin",int(bins),0,bins*width);h->SetDirectory(nullptr);h->SetStats(false);for(double value:values)h->Fill(value);return h;
+}
+// Use the same positive-QTC pair population as the sum, but plot both raw
+// measurements without scaling, pedestal subtraction or an extra TDC cut.
+std::unique_ptr<TH2D> pmtCorrelation(const Pair& pair,double width){
+    const auto bins=[&](unsigned side){
+        const auto& values=pair.values[side];
+        return std::max(1.,std::floor((values.empty()?0:*std::max_element(values.begin(),values.end()))/width)+1);
+    };
+    const double nx=bins(0),ny=bins(1);
+    if(!std::isfinite(nx)||!std::isfinite(ny)||(nx+2)*(ny+2)>4000000)
+        throw std::runtime_error("PMT QTC-QTC histogram exceeds four million cells; increase --bin-width");
+    const auto a=std::to_string(pair.sides[0].channel),b=std::to_string(pair.sides[1].channel);
+    const auto title=pair.name+";PMT1 QTC (HR ch"+a+") [ns];PMT2 QTC (HR ch"+b+") [ns];Events / bin";
+    auto result=std::make_unique<TH2D>((pair.name+"__pmt_qtc_qtc").c_str(),title.c_str(),int(nx),0,nx*width,int(ny),0,ny*width);
+    result->SetDirectory(nullptr);result->SetStats(false);
+    for(std::size_t i=0;i<pair.values[0].size();++i)result->Fill(pair.values[0][i],pair.values[1][i]);
+    return result;
+}
+void drawPmtCorrelation(TH2D& histogram,bool log){
+    gPad->SetMargin(.14,.17,.15,.10);gPad->SetGrid();gPad->SetLogz(log);
+    histogram.SetMinimum(log?.5:0);histogram.Draw("COLZ");
+    detailAxes(*histogram.GetXaxis(),*histogram.GetYaxis());
 }
 int main(int argc,char** argv){
     try{
@@ -102,6 +126,9 @@ int main(int argc,char** argv){
         for(const auto* key:{"channel_map","build_config"})if(auto* tree=input.tree()->GetCurrentFile()->Get<TTree>(key)){auto* copy=tree->CloneTree();write(*copy);delete copy;}
         write(TParameter<Long64_t>("physics_events",total));
         std::ofstream table(output.file("qtc_pair_sums.tsv"));table.exceptions(std::ios::failbit|std::ios::badbit);table<<std::setprecision(17)<<"detector\treference_ch\tpartner_ch\tstatus\treference_mpv_ns\tpartner_mpv_ns\treference_scale\tpartner_scale\taligned_partner_peak_ns\tpaired_events\treference_only\tpartner_only\tneither\treference_fit_chi2_ndf\tpartner_fit_chi2_ndf\tscale_mode\tscale_source_run\n";
+        write(TNamed("pmt_qtc_qtc_definition","Same scintillator, same saved physical event entry; x=raw PMT1 QTC, y=raw PMT2 QTC in ns; require both compared hits and finite strictly positive QTC; no scaling, fit, additional paired-TDC/TOF/ADC cut; bin width follows --bin-width"));
+        std::ofstream correlationTable(output.file("pmt_qtc_qtc_summary.tsv"));correlationTable.exceptions(std::ios::failbit|std::ios::badbit);
+        correlationTable<<std::setprecision(17)<<"detector\tx_hr_ch\ty_hr_ch\tphysics_events\tpaired_events\tbin_width_ns\tpearson_r\n";
         gROOT->SetBatch(true);
         for(auto& p:pairs){
             const auto a=p.sides[0].channel,b=p.sides[1].channel;table<<p.name<<'\t'<<a<<'\t'<<b<<'\t'<<(p.values[3].empty()?"no_paired_events":"ok")<<'\t'<<p.sides[0].peak<<'\t'<<p.sides[1].peak<<"\t1\t"<<p.scale<<'\t'<<p.scale*p.sides[1].peak<<'\t'<<p.values[3].size()<<'\t'<<p.referenceOnly<<'\t'<<p.partnerOnly<<'\t'<<p.neither<<'\t'<<p.sides[0].chi2Ndf<<'\t'<<p.sides[1].chi2Ndf<<'\t'<<(fixed?"fixed_reference":"per_run_fit")<<'\t'<<(fixed?std::to_string(fixed->sourceRun):"current")<<'\n';
@@ -110,6 +137,13 @@ int main(int argc,char** argv){
             const double sideHigh=std::max({p.values[0].empty()?0:*std::max_element(p.values[0].begin(),p.values[0].end()),p.values[1].empty()?0:*std::max_element(p.values[1].begin(),p.values[1].end()),p.values[2].empty()?0:*std::max_element(p.values[2].begin(),p.values[2].end())});
             const std::array<std::string,4> names{"reference_qtc","partner_qtc","partner_scaled_qtc","qtc_pair_sum"};
             for(unsigned i=0;i<4;++i){const double high=i<3?sideHigh:(p.values[3].empty()?0:*std::max_element(p.values[3].begin(),p.values[3].end()));p.histograms[i]=histogram(p.name+"__"+names[i],high,binWidth,p.values[i]);root.cd();write(*p.histograms[i]);}
+            p.pmtCorrelation=pmtCorrelation(p,binWidth);root.cd();write(*p.pmtCorrelation);
+            correlationTable<<p.name<<'\t'<<a<<'\t'<<b<<'\t'<<total<<'\t'<<p.values[0].size()<<'\t'<<binWidth<<'\t'<<p.pmtCorrelation->GetCorrelationFactor()<<'\n';
+            if(plots){
+                TCanvas correlationCanvas("pmt_correlation","",1100,850);
+                for(bool log:{false,true}){drawPmtCorrelation(*p.pmtCorrelation,log);saveDetail(correlationCanvas,output,p.name+"__pmt_qtc_qtc"+(log?"_logz":""));}
+                p.pmtCorrelation->SetMinimum(0);
+            }
             if(plots){
                 const auto notes=detailLines({"Same saved physical event; PMT1 (HR ch"+std::to_string(a)+") scale=1; PMT2 (HR ch"+std::to_string(b)+") scale="+std::to_string(p.scale),(fixed?"Run "+std::to_string(fixed->sourceRun)+" Landau MPVs: ":"Landau MPVs: ")+std::to_string(p.sides[0].peak)+" and "+std::to_string(p.sides[1].peak)+" ns; paired events="+std::to_string(p.values[3].size()),"Both QTCs > 0 required; no extra TOF, ADC or fit-range cut; scales treated as fixed; inspect original fit quality"});
                 TCanvas canvas("pair","",1100,800);detailCanvas(canvas,notes.size());auto& h=*p.histograms[3];h.SetTitle((p.name+" peak-aligned sum;QTC_{1} + scale #times QTC_{2} [ns in PMT1 units];Paired physical events / bin").c_str());histogramHeadroom(h);h.Draw("HIST");detailAxes(*h.GetXaxis(),*h.GetYaxis());detailNotes(notes);saveDetail(canvas,output,p.name+"__qtc_pair_sum");canvas.SetLogy();h.SetMinimum(.5);saveDetail(canvas,output,p.name+"__qtc_pair_sum_log");h.SetMinimum(0);canvas.Clear();canvas.SetLogy(false);
@@ -118,6 +152,14 @@ int main(int argc,char** argv){
             std::cout<<p.name<<" ch"<<a<<" + "<<p.scale<<" * ch"<<b<<"; paired events="<<p.values[3].size()<<'\n';
         }
         if(plots){TCanvas overview("overview","",1400,950);overview.Divide(2,2);for(unsigned i=0;i<pairs.size();++i){overview.cd(i+1);auto& h=*pairs[i].histograms[3];histogramHeadroom(h);h.Draw("HIST");TLatex note;note.SetNDC();note.SetTextSize(.03);note.DrawLatex(.14,.85,Form("ch%u + %.5g #times ch%u; N=%zu",pairs[i].sides[0].channel,pairs[i].scale,pairs[i].sides[1].channel,pairs[i].values[3].size()));}saveDetail(overview,output,"qtc_pair_sums_all");}
+        if(plots){
+            TCanvas overview("pmt_qtc_qtc_overview","",1500,1100);overview.Divide(2,2);
+            for(bool log:{false,true}){
+                for(unsigned i=0;i<pairs.size();++i){overview.cd(i+1);drawPmtCorrelation(*pairs[i].pmtCorrelation,log);}
+                saveDetail(overview,output,std::string("pmt_qtc_qtc_all")+(log?"_logz":""));
+            }
+        }
+        correlationTable.close();
         root.cd();write(rows);rows.SetDirectory(nullptr);table.close();root.Close();if(root.TestBit(TFile::kWriteError))throw std::runtime_error("ROOT write failed");output.publish();return 0;
     }catch(const std::exception& e){std::cerr<<"analyze_qtc_pair_sums: "<<e.what()<<'\n';return 1;}
 }

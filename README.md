@@ -12,27 +12,41 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DROOT_DIR=/sw/packages/root/6.32
 cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 
-# 現行のデコード済みROOTを入力にして、イベント構築から実行
-./artbl 1187 --decoded-dir ../goto/output
+# イベント構築は明示的に実行（現行の選別条件・Jet照合）
+./build/build_events 1187 --decoded-dir ../goto/output
 
-# framework.json の raw_dir からデコードして実行
-./artbl 1187
+# 物理イベントを対象にTOF・効率を解析
+./artbl 1187 --from-events
+
+# イベント選別なしのADC解析。raw_dirからデコードする
+./artbl 1187 --analysis adc_baseline
 
 # 保存済みのイベントから効率だけ再集計
 ./artbl 1187 --from-events --analysis efficiency
 ```
 
-`--config FILE` で別のJSONを指定できます。`--from-events` は保存済みイベントを読み、TOFの信号指定や効率のADC閾値・サンプル選別窓を変えて再集計できます。イベントのトリガーやRAYRAW照合窓・ストリーム・L0照合窓・ADCサンプリング周波数・時刻補正値を変更した場合は再構築します。実行時はCMakeに記録したROOTのパスを使います。`ARTBL_ROOT` で実行時のROOTのインストール先を指定できます。
+**入力モードは全解析で `--from-events` に統一しています。** 付けると物理イベント（またはそこから作成した保存済みヒストグラム）、付けないとイベント選別なしのデコード済みデータを使います。暗黙のイベントビルドや、逆のモードへのフォールバックは行いません。
+
+| 指定 | 入力 | 例 |
+| --- | --- | --- |
+| `--from-events` あり | 保存済み物理イベント、または選別後の保存済み解析ROOT | `./artbl 1172 --from-events --analysis adc_baseline` |
+| `--from-events` なし | イベント選別なしのRAYRAW・AMANEQ、またはその保存済み解析ROOT | `./artbl 1172 --analysis adc_baseline --decoded-dir output/decoded` |
+
+TOF・効率・選別後のpedestal差し引きなど物理イベントが必須の解析は、フラグがなければ理由付きエラーになります。物理イベント入力に未対応の診断解析は、フラグを付けると理由付きエラーになります。組み合わせを実行前に検証するため、対応する解析だけが先に一部実行されることもありません。
+
+`adc_time`・`adc_baseline`・`adc_baseline_gaussian`・`adc_signed_peaks` は両モードに対応します。旧 `--adc-time-source`・`--adc-baseline-source`・`--adc-peak-source` は互換指定として受け付けますが、フラグで決まるモードと矛盾するとエラーになります。省略するのが標準です。`adc_time` の既定横軸は物理イベントでL0相対時刻、選別なしで先頭sample基準の時間です。
+
+`--config FILE` でTOF・効率などの設定、`--analysis-config FILE` でADC・診断などの設定を切り替えます。物理イベントの選別条件は保存されたイベントROOTに従い、解析JSONを変えるだけでは変更しません。イベントのトリガー・照合窓・ストリーム・サンプリング周波数・時刻補正値を変更した場合は `build_events` を別に実行して再構築します。`build_events RUN` は `framework.json` を読まず、選別オプションとJet用 `config/drift_chambers.json` を使う点に注意してください。実行時のROOTはCMakeに記録したパスを使い、`ARTBL_ROOT` で変更できます。
 
 ## イベントの定義
 
-TOFと効率は共通の物理イベントを使います。標準はMCP-PMT（HR ch8）基準の`mcppmt_unique`です。LR ch0・ch1それぞれに固定オフセットを加え、補正後のMCPとの差が±10 ns以内の最も近い未使用leadingを両方取得できた場合に採用します。イベント時刻はHR ch8です。
+TOFと効率は共通の物理イベントを使います。標準はMCP-PMT（HR ch8）基準の`mcppmt_unique`です。MCPの前後100 ns以内に別のMCP leadingがある場合、その近接群のヒットをすべて除外します。LR ch0・ch1それぞれに固定オフセットを加え、補正後のMCP±10 ns窓内にleadingがちょうど1個ずつあり、両方とも未使用の場合に採用します。イベント時刻はHR ch8です。
 
 RAYRAWはイベント時刻の4 µs前から同時刻までで最も近い1件を保存します。`physics.rayraw_stream` で使用する1ストリームを選択します（`default` または `rayraw0` など）。RAYRAWが見つからないイベントも保存します。
 
 時刻は内部で1/1024 nsの整数tickです。物理イベントのROOTには配線表、HR補正値、HR ch0〜18のヒット有無とTDC/QTC、選択したRAYRAWの波形・最小ADCが入ります。HRヒットはHR ch8に対する時刻補正後、前後10 nsの窓で照合します。最小ADCの欠損は−1です。TOF解析はこのROOTを読み、現行マクロと同じフィットとカットを適用します。TOFの信号選択はJSON、ADCのサンプル数とカット範囲は `src/analysis/AnalyzeTof.cc` にあります。
 
-L0は **LR ch2** です。各物理イベントの時刻（LR ch0・1の中点）に対して、`physics.l0_match_window_ns`（既定4000 ns）の前後で最も近いLR ch2のleadingを1件選びます。`lr_timestamp_ticks`・`lr_entry`・`lr_hit_index` はch0・1・2の順で長さ3です。L0時刻は `l0_timestamp_ticks` でも読め、照合有無を `l0_has_hit`、イベント時刻との差を `l0_dt_ns` に保存します。L0未照合でも物理イベントを保存し、その場合の `adc_time_l0_ns` は各サンプルともNaNです。L0未照合のイベントは効率の分母に残し、ADCの分子には加えません。
+L0は **LR ch2** です。各物理イベントの時刻（標準はMCP HR ch8、旧 `coincidence_span` はLR ch0・1の中点）に対して、`--l0-window-ns`（既定4000 ns）の前後で最も近いLR ch2のleadingを1件選びます。`lr_timestamp_ticks`・`lr_entry`・`lr_hit_index` はch0〜47に対応する長さ48の配列です（旧ROOTは長さ3）。L0時刻は `l0_timestamp_ticks` でも読め、照合有無を `l0_has_hit`、イベント時刻との差を `l0_dt_ns` に保存します。L0未照合でも物理イベントを保存し、その場合の `adc_time_l0_ns` は各サンプルともNaNです。L0未照合のイベントは効率の分母に残し、ADCの分子には加えません。
 
 ADCの時間は、`adc[i]`・`adc_ch[i]`・`adc_coarse[i]` と同じ添字の `vector<double>` で保存します。
 
@@ -52,11 +66,14 @@ RAYRAW timestampは1024 ns刻みで、LR ch2とのずれも未補正です。`ad
 ## MCP-PMT基準の重複なし選別を試す
 
 ```bash
-./artbl 1187 --decoded-dir ../goto/output \
+./build/build_events 1187 --decoded-dir ../goto/output --output-dir output/mcppmt_unique
+./artbl 1187 --from-events \
   --config config/framework_mcppmt_unique.json --output-dir output/mcppmt_unique
 ```
 
-`physics.event_selection = "mcppmt_unique"` はHR ch8（MCP-PMT）を時刻順に処理します。まず全leading MCPヒットに対し、±`hr_calibration_ns`（既定1000 ns）内の最寄りLRヒットからch0・1別に`mean(t_MCP − t_LR)`を求めます。その値を生LR時刻に加え、補正後の差が±`coincidence_ns`（既定10 ns）以内の最も近い未使用ヒットを各chから選び、両方揃った場合に採用します。窓の両端を含み、同距離なら早い生時刻を優先します。不成立の候補はヒットを消費しません。MCPの近接vetoは`mcppmt_veto_ns`を使い、除外された候補で窓は延長しません（0で無効）。
+`mcppmt_unique` はHR ch8（MCP-PMT）を時刻順に処理します。全leading MCPヒットとLRヒットから従来どおりオフセットを推定した後、全MCPヒットを対象に近接判定します。別のMCP leadingとの時間差が100 ns以下であれば両方とも除外し、連鎖する近接群も全員除外します。fingerの有無や、先に採用されたかどうかには依存しません。
+
+fingerはLR ch0・ch1別に、オフセット補正後のMCP±10 ns（両端を含む）にある全leadingを数えます。片方でも2個以上あればイベントを除外し、両方にちょうど1個ずつある場合だけ採用します。既使用ヒットも窓内の多重度に数えます。除外した候補はヒットを消費しません。オフセット推定は選別前の全ヒットを使うため、今回の条件追加で校正対象は変わりません。
 
 このモードの `timestamp_ticks` はHR ch8の時刻です。LR ch0・1とHR ch8に加え、他のHR、L0（LR ch2）、RAYRAWも採用済みヒットを後続イベントで再利用しません。他のHRは既存の時刻補正と `hr_sync_ns`（既定10 ns）を使い、L0は前後4 µs、RAYRAWは過去4 µsの既存の窓で、残った候補から最も近いものを選びます。L0・RAYRAW未照合でも物理イベントは保存します。ADCの3 µsサンプル選別と75 MHz時間換算も適用します。
 
@@ -75,7 +92,7 @@ RAYRAW timestampは1024 ns刻みで、LR ch2とのずれも未補正です。`ad
 
 1runずつ解析し、`artbl map` で複数runの効率を位置表に沿って集約します。配線とTOFのカット値は既存の2026年用実装を引き継いでいます。
 
-`adc_time_l0_ns` を持たない旧イベントROOTや、L0をLR ch0として作成した旧イベントROOTでは再構築が必要です。上記の `--decoded-dir` 指定でイベントを再構築してから、`--from-events` を使用してください。
+`adc_time_l0_ns` を持たない旧イベントROOTや、L0をLR ch0として作成した旧イベントROOTでは再構築が必要です。`./build/build_events RUN --decoded-dir BASE` でイベントを再構築してから、`--from-events` を使用してください。
 
 ## goto の既存解析をまとめて流す
 
@@ -85,9 +102,9 @@ RAYRAW timestampは1024 ns刻みで、LR ch2とのずれも未補正です。`ad
 # 解析名の一覧
 ./artbl --list-analyses
 
-# イベント構築 → 物理TOF・効率 → 既存の診断解析を一括実行
-# MCP-PMT基準、LR ch0・1必須、ヒット再利用なしの設定
-./artbl 1187 --decoded-dir ../goto/output --analysis all \
+# イベント構築と、対応する全物理イベント解析
+./build/build_events 1187 --decoded-dir ../goto/output --output-dir output/mcppmt_unique
+./artbl 1187 --from-events --analysis all \
   --config config/framework_mcppmt_unique.json --output-dir output/mcppmt_unique
 
 # 全ヒットの診断だけ。イベントは再構築しない
@@ -103,33 +120,77 @@ RAYRAW timestampは1024 ns刻みで、LR ch2とのずれも未補正です。`ad
 ./artbl 1187 --from-events --analysis all --output-dir output/mcppmt_unique
 ```
 
-`--analysis` の既定は `both`（物理TOF・全10組のQTC–TOF相関・効率）です。`all` は下表の全解析、`diagnostics` は下表のデコード済みROOTの解析です。診断だけを選んだ場合はイベント構築を省きます。`--decoded-dir` を省くとDATからデコードします。保存済みイベントを使いながら診断も追加する場合は `--from-events --decoded-dir ../goto/output` と併用できます。以前の実行で `inputs.json` がない場合にもこの指定を使います。
+`--analysis` の既定は `both`（TOF・全10組の相関・効率）で、`--from-events` が必須です。`all` は現在の入力モードに対応する全解析を選びます。`diagnostics` はイベント選別なしの診断グループです。`--decoded-dir` は選別なし解析の入力場所を指定し、省略するとDATからデコードします。`--from-events` で全ヒット診断を同時指定することはできず、別のコマンドで実行してください。
 
-| 解析名 | 入力と内容 |
+| `--analysis` | 入力と内容 |
 | --- | --- |
-| `tof` | 物理イベントROOT。既存のADC・QTCによるTOF、カット・フィット・相関と、`tof_pairs` を実行 |
-| `tof_pairs` | 同じ物理イベントROOT。両読みTOF 4台＋MCP-PMTの全10組、端別QTCとの相関・QTCカット前後 |
-| `efficiency` | 同じ物理イベントROOT。HR/LR・RAYRAW timestamp・L0過去3 µsのADC効率、TSV・ROOT・PNG/PDF |
+| `tof` | 物理イベント。ADC・QTCによるTOF、カット・フィット・相関と、`tof_pairs` を実行 |
+| `tof_pairs` | 物理イベント。両読みTOF 4台＋MCP-PMTの全10組のTOF分布、端別QTCとの相関、QTCカット・領域別解析 |
+| `efficiency` | 物理イベント。HR/LR・RAYRAW timestamp・L0過去3 µsのADC効率 |
+| `qtc_landau` | 物理イベント。各検出器・各端のQTC分布とLandau fit（`--qtc-fit-model` でモデル変更） |
+| `qtc_pair_sums` | 物理イベント。同じTOFシンチの両端QTCをスケーリングして加算。固定倍率と、補正前PMT1×PMT2のQTC相関にも対応 |
+| `tof_qtc_sums` | 物理イベント。補正・加算QTCを使うTOF 4台＋MCP-PMTの全10組のQTC–TOF・QTC–QTC相関と時間補正fit |
+| `adc_time` | 物理イベント（`--from-events`）またはRAYRAW全entry（省略時）。波形を重ねた時間／sample index対ADCの二次元ヒストグラム |
+| `adc_peak_sums` | 物理イベント。指定ADC時間窓内の最小値を中心とした任意点数の生ADC和 |
+| `adc_baseline` | 物理イベント（`--from-events`）またはRAYRAW全entry（省略時）。先頭のbaseline和−ch別sample index窓内の最小値を中心とする和 |
+| `adc_baseline_gaussian` | 保存済み`adc_baseline.root`。ch別のGaussian fit。pedestal runにも使用 |
+| `adc_pedestal_subtract` | 保存済みbaseline分布。pedestal runのσを固定し、選別なし分布でfitしたGaussianを選別後に重ねて差し引く |
+| `adc_pedestal_template` | 保存済みbaseline分布。実測pedestal形状の倍率を選別なし分布で決め、選別後から差し引く。表示する差分の負binは0 |
+| `adc_baseline_pair_sums` | 保存済みbaseline分布。同一イベントのch1＋2・ch5＋6をpedestal位置と信号ピークで補正・加算し、規格化pedestalを差し引く |
+| `adc_threshold_efficiency` | 保存済みbaseline分布と固定校正ROOT。スケール済みpedestalペア和の99.865%分位点を閾値に、物理イベント数を分母として効率を計算 |
 | `timestamps`, `compare`, `timestamp_diff` | デコード済みROOT。HR/LR/RAYRAW時刻の出力、照合、時刻差 |
-| `channel_diff` | デコード済みAMANEQ。HR/LR各chの時刻差とクロス比較。RAYRAW比較には物理イベント用に選んだストリームを使用 |
+| `channel_diff` | デコード済みAMANEQ。オフセット補正を含むHR/LR各chの時刻差とクロス比較。RAYRAW比較には物理イベント用ストリームを使用 |
+| `interhit_time` | デコード済みAMANEQ。HR/LR各chの隣接leading間隔 |
 | `rate_qtc` | デコード済みAMANEQ。HR/LR各chのレート・QTC分布 |
 | `waveforms`, `matched_waveforms` | 各RAYRAWストリームの指定entry、またはHR/LRと照合した波形 |
 | `rayraw_pulse_height` | 各RAYRAWストリームのADC最小・最大・7点和。全件、HR/LR照合、旧MCP-PMT一致の分布 |
-| `pedestal` | 各RAYRAWストリームの全件ADC分布を専用に作り、ch1・2・5・6のペデスタルをフィット |
-| `lr_lookback` | LR ch2を基準にHR/LR全64ch・RAYRAW timestampの過去0〜10 µsをスキャン |
-| `interhit_time` | HR/LR各chの隣接leading間隔 |
+| `lr_lookback` | デコード済みROOT。LR ch2を基準にHR/LR全64ch・RAYRAW timestampの過去0〜10 µsをスキャン |
 | `tof_qtc`, `tof_adc`, `adc_qtc` | デコード済みROOTから独自に照合したTOF–QTC、TOF–ADC、ADC–QTC相関 |
+| `pedestal` | 各RAYRAWストリームの全件ADC分布を作り、ch1・2・5・6のペデスタルをfit |
+| `pedestal_sum` | RAYRAWの最小値を中心とした任意点数のADC和、参照runによるpedestal補正。時刻順の分割fitにも対応 |
+| `adc_signed_peaks` | RAYRAW全entry（省略時）または物理イベント（`--from-events`）。「pedestal平均−ADC和」の分布と信号fit。Poisson-Gammaなどのモデルを選択可能 |
+| `adc_pair_sums` | 保存済みRAYRAW解析。同一entryのch1＋2・ch5＋6をピーク位置でスケーリングして加算。固定倍率にも対応 |
 | `legacy_efficiency` | 比較用の旧方式。LR ch2過去1.5 µsにあるHR ch8・LR ch0・1一致を分母とする効率 |
 
-`tof` と `efficiency` は共通の物理イベントを使います。別の効率用イベントは作りません。診断は物理イベント採用前の全ヒットを調べるため、`physics.event_selection` による選別を適用しません。特に `legacy_efficiency`、ADC分布の `mcppmt` モード、診断用のTOF相関は、それぞれ旧解析の照合・重複の扱いを引き継いでいます。物理イベントでの効率は `efficiency/` の結果を使ってください。
+実行例：
 
-診断の設定は `config/analysis.json`、イベント構築・物理TOF・効率の設定は `config/framework*.json` です。`--analysis-config FILE` で診断設定を切り替えます。各解析の `arguments` は、そのC++コマンドのオプションの配列です。例えば `waveforms.arguments` に `["--ch", "9", "--x-min", 0, "--x-max", 60]`、`waveforms.entries` に `[0, 1]` と指定できます。各ツールのオプションは `./build/<コマンド名> --help` で確認できます。
+```bash
+./artbl 1172 --from-events --analysis tof_qtc_sums
+./artbl 1172 --from-events --analysis adc_baseline
+./artbl 1172 --from-events --analysis adc_signed_peaks --adc-peak-source physics --adc-peak-model poisson_gamma
+./artbl --from-events 1172 --analysis adc_pedestal_template
+```
+
+`--from-events` で対象集団を決めます。TOF・QTC和・効率・pedestal差し引き・baselineペア和は物理イベント専用です。時刻診断・従来の波形照合・`pedestal_sum`・`adc_pair_sums` などは選別なし専用です。対応一覧は `./artbl --list-analyses` で確認できます。保存済みヒストグラムを入力とする解析は、同じモードで入力ROOTを先に作成してください。
+
+`tof` と `efficiency` は共通の物理イベントを使い、別の効率用イベントは作りません。デコード済みROOTの診断は `physics.event_selection` による選別を適用しません。`legacy_efficiency`、ADC分布の `mcppmt` モード、診断用のTOF相関は、それぞれ旧解析の照合・重複の扱いを引き継いでいます。廃止済みの `adc_peaks` は指定できません。符号付き分布には `adc_signed_peaks` を使います。
+
+既定のJSONは次のとおりです。`src/driver/Configuration.cc` が解析名を検証し、`src/driver/Execute.cc` と `src/driver/AnalysisPlan.cc` が入力に応じたC++コマンドを組み立てます。
+
+| 設定ファイル | 対象 |
+| --- | --- |
+| `config/framework.json`（`--config FILE`） | `tof`・`tof_pairs`・`efficiency`などの設定。物理イベントの選別条件は保存済みイベントROOTに従う |
+| `config/analysis.json`（`--analysis-config FILE`） | 診断解析、ADC baseline・pedestal・ペア和・閾値効率、QTC固定倍率・検出器相関、共通ヒストグラム出力などの設定 |
+
+診断の各解析の `arguments` は、そのC++コマンドのオプションの配列です。例えば `waveforms.arguments` に `["--ch", "9", "--x-min", 0, "--x-max", 60]`、`waveforms.entries` に `[0, 1]` と指定できます。各ツールのオプションは `./build/<コマンド名> --help` で確認できます。
+
+Jet診断は現時点では `--analysis` に登録されておらず、以下のC++コマンドを直接実行します。設定は `config/drift_chambers.json` です。入力とコマンド例は後半の各Jet解析の説明を参照してください。
+
+| コマンド | 内容 |
+| --- | --- |
+| `./build/plot_drift_chamber_xy` | デコード済みROOTの同一record内X・Yヒットの二次元分布 |
+| `./build/plot_jet_mcppmt_timing` | Jet recordのstampとMCP-PMT時刻の差、オフセットの確認 |
+| `./build/plot_jet_tdc_peaks` | イベント同期済みrecord、または全recordの内部TDC分布 |
+| `./build/plot_jet_xy_centered` | 内部TDCピークを原点とした、同一record内の全X×Yの分布 |
+| `./build/plot_jet_finger_timing` | stopとL0の関係を仮定したfingerとの内部TDC時間差の診断 |
+| `./build/plot_jet_first_hit` | 各recordで最大leading TDCを1つずつ選ぶ最初のヒットのX・Y分布 |
+| `./build/survey_jet_channels` | 全chのヒット状況・最大TDC・ch間相関と、X/Y欠損recordの他ch調査 |
 
 `rayraw_pulse_height` は共通の `arguments` に加え、`modes`・`window_ns`・`coincidence_ns` を持ちます。照合窓とHR/LR指定はモードに合わせて組み立てます。`pedestal` の入力は必ず全件・1024binで別に作るため、ADC分布のbinや照合モードを変えても影響しません。既定の `--skip-empty` は空のchをフィットせず `pedestal_status.tsv` に `no_samples` と記録します。サンプルのないストリームでも時刻の解析は継続します。破損データや欠損ヒストグラムはエラーになります。手動のペデスタルフィットも `src/analysis/diagnostics/fit_pedestal_manual.C` にあります。run/ch・範囲・初期値を編集し、必要なら関数の引数で入力ROOTと出力ディレクトリを指定してください。
 
 RAYRAWは既定で見つかった全ストリームを処理します。標準名と番号付きファイルが同じ実体を指す場合は重複しません。`rayraw_streams` を `"physics"` にすると物理イベント用の1ストリーム、`["rayraw0", "rayraw2"]` のような配列にすると指定したストリームだけを使います。
 
-出力は `output/<run>/diagnostics/` 以下です。ボード別は `hr/`・`lr/`、RAYRAW別は `rayraw0/` などに分かれます。各実行の日時フォルダには両方の設定JSON、ジョブごとのログ、実行コマンドと終了コードを記録する `jobs.json` を保存します。失敗したジョブで停止し、該当ログの場所を表示します。
+出力は `output/<run>/diagnostics/` 以下です。ボード別は `hr/`・`lr/`、RAYRAW別は `rayraw0/` などに分かれます。各実行の日時フォルダには入力モード・実際の解析一覧を記録する `analysis_input.json`、両方の設定JSON、ジョブごとのログ、実行コマンドと終了コードを記録する `jobs.json` を保存します。失敗したジョブで停止し、該当ログの場所を表示します。
 
 ## 位置スキャンの効率マップ
 
@@ -170,8 +231,9 @@ chはイベントROOTの `channel_map` から名前で解決します。現在�
 ./artbl 1187 --from-events --analysis tof_pairs \
   --config config/framework_mcppmt_unique.json --output-dir output/mcppmt_unique
 
-# 構築から行う場合
-./artbl 1187 --decoded-dir ../goto/output --analysis tof_pairs \
+# 構築から行う場合も、構築と解析は別コマンド
+./build/build_events 1187 --decoded-dir ../goto/output --output-dir output/mcppmt_unique
+./artbl 1187 --from-events --analysis tof_pairs \
   --config config/framework_mcppmt_unique.json --output-dir output/mcppmt_unique
 ```
 
@@ -220,9 +282,9 @@ ADC信号のピークfitは `--analysis adc_signed_peaks` に統一していま�
 ./artbl 1172 --from-events --analysis adc_signed_peaks --adc-peak-source physics
 ```
 
-`output/001172/events/physics/events.root` の `events` treeを読み、RAYRAW照合済みイベントのADC波形を使います。固定run1173ペデスタルGaussian平均から、設定時間窓内の最小値を中心とした5点和を引きます。現在の時間窓は先頭サンプル基準250〜400 ns、75 MHzです。最小値と前後2点がすべて窓内にある場合だけ採用し、負の補正値も保持します。L0・QTC・ADCの追加カットはありません。保存イベントの選別条件・重複の扱いを引き継ぎます。`--from-events` ではデコードやイベントビルドを実行しません。これを省略すると通常のイベントビルドから実行します。
+`output/001172/events/physics/events.root` の `events` treeを読み、RAYRAW照合済みイベントのADC波形を使います。固定run1173ペデスタルGaussian平均から、設定時間窓内の最小値を中心とした5点和を引きます。現在の時間窓は先頭サンプル基準250〜400 ns、75 MHzです。最小値と前後2点がすべて窓内にある場合だけ採用し、負の補正値も保持します。L0・QTC・ADCの追加カットはありません。保存イベントの選別条件・重複の扱いを引き継ぎます。`--from-events` ではデコードやイベントビルドを実行しません。これを省略するとイベント選別なしのRAYRAW解析になります。イベントビルドは行いません。
 
-物理イベント版の出力は `output/001172/adc_signed_peaks/`（PNG・PDF・TSV・ROOT）です。RAYRAW全件の結果は従来の `diagnostics/rayraw0/adc_signed_peaks/` に残ります。`--adc-peak-model gaussian` などのモデル指定も共通です。ROOTに入力イベントパス、イベントビルド設定、物理イベント総数・RAYRAW照合件数、ch別波形件数・有効和・窓端による除外数を保存します。`adc_signed_peaks.pedestal_roots` はイベントに用いたRAYRAW streamの固定校正を指定してください。既定の入力は引き続き `--adc-peak-source rayraw` です。
+物理イベント版の出力は `output/001172/adc_signed_peaks/`（PNG・PDF・TSV・ROOT）です。RAYRAW全件の結果は従来の `diagnostics/rayraw0/adc_signed_peaks/` に残ります。`--adc-peak-model gaussian` などのモデル指定も共通です。ROOTに入力イベントパス、イベントビルド設定、物理イベント総数・RAYRAW照合件数、ch別波形件数・有効和・窓端による除外数を保存します。`adc_signed_peaks.pedestal_roots` はイベントに用いたRAYRAW streamの固定校正を指定してください。入力は `--from-events` ありでphysics、省略時にrayrawです。
 
 `AdcPeakFit.h` にGaussian・Landau・Gamma・Poisson-Gaussian・Poisson-Gammaの型、関数宣言、実装と符号付きヒストグラム変換をまとめています。信号解析の入口は `AnalyzeAdcSignedPeaks.cc` です。fitモデルと範囲は `analysis.json` の `adc_signed_peaks.model`・`fit_range` で指定します。
 
@@ -372,19 +434,30 @@ QTCのbinごとにTOF平均と平均の標準誤差を求め、誤差付きの�
 
 結果の `status` は `ok`・`insufficient_points`・`fit_failed`・`poor_covariance`・`pedestal_at_limit`・`invalid_pedestal_bounds`・`disabled` を区別します。`ok` は数値的な収束を示し、関数がデータを十分説明するかはχ²/ndfや図で確認してください。境界到達・共分散不良の曲線は橙、通常の曲線はマゼンタです。
 
-## 採用済みMCP-PMTから100 nsの除外窓
+## MCP・fingerの多重ヒット除外
 
-`physics.mcppmt_veto_ns` の既定を100 nsにしています。採用済みイベントの **HR ch8の時刻** を起点に、同時刻から100 ns後までのMCP-PMTヒットを次のイベントに採用しません。ちょうど100 nsを含み、1/1024 nsでも100 nsを超えれば通常の照合を試みます。除外したヒットで窓は延長しません。LR ch0・1が揃わず不採用になった候補も除外窓を開始しません。
+現行の `build_events` では次を既定にしています。
 
-`mcppmt_unique` では除外判定をLR選択・消費より先に行うため、除外したMCP-PMTはLRヒットを消費しません。両LR必須・最近傍の未使用ヒットという既存条件も適用します。`coincidence_span` の物理イベントにも同じHR ch8基準の除外を適用します。元の全ヒットを調べる診断には適用しません。
+| オプション | 既定値 | 意味 |
+| --- | --- | --- |
+| `--mcppmt-veto-ns` | `100` | 他のMCP leadingとの距離の上限。100 nsを含む。0でMCP近接除外のみ無効 |
+| `--mcppmt-veto-policy` | `reject_all` | 近接するMCPを両方とも除外。`keep_first` で以前の採用済みMCP起点の片側veto |
+| `--coincidence-window-ns` | `10` | 補正後のMCPを中心とした各fingerの±窓幅 |
+| `--finger-hit-policy` | `single` | LR ch0・ch1それぞれの窓内leading数がちょうど1個。`nearest` で以前の最近傍未使用ヒット選択 |
 
-値を0にすると除外窓を無効化できます。`build_events` の直接実行では `--mcppmt-veto-ns 100` を指定します。`build_config` に `mcppmt_veto_ns` と `mcppmt_veto_policy` を保存します。
+新しいhit-policyオプションは `mcppmt_unique` 専用です。`coincidence_span` は以前の方式を保持し、新しいオプションを明示するとエラーになります。旧方式を対照として再現する場合は、`--mcppmt-veto-policy keep_first --finger-hit-policy nearest` を指定します。
 
-この選別はイベント構築時の条件です。既存ROOTへ適用するには `--from-events` を外して再構築してください。
+`events.root` の `build_config` に両policyと窓・ヒット数の数え方を保存します。`event_selection_summary` treeと `selection_summary.tsv` に、全MCP数・MCP近接除外・旧veto除外・finger多重除外・finger不足・採用数を保存します。除外理由の集計順はMCP近接→旧veto→finger多重→finger不足です。LR0・LR1別の多重件数だけは重複し得ます。
+
+選別本体は `src/clock/TimestampTools.cc` の `findUniqueMcppmtCoincidences`、既定値・CLI・ROOTへの記録は `src/eventbuild/BuildEvents.cc` にあります。builderは `framework.json` / `analysis.json` を読みません。CLIオプションで指定し、run番号形式でJetも付ける場合のみ `config/drift_chambers.json` を読みます。既存イベントへ条件を適用するには明示的に再構築します。
 
 ```bash
-./artbl 1187 --decoded-dir ../goto/output --analysis tof_pairs,efficiency \
-  --config config/framework_mcppmt_unique.json --output-dir output/mcppmt_veto_100ns
+# 新条件。保存済みのdecoded ROOTから再構築し、別の出力先へ保存
+./build/build_events 1172 --decoded-dir output/decoded --output-dir output/event_multihit_check
+
+# 同じ入力で旧条件を再現
+./build/build_events 1172 --decoded-dir output/decoded --output-dir output/event_multihit_old \
+  --mcppmt-veto-policy keep_first --finger-hit-policy nearest
 ```
 
 
@@ -459,11 +532,11 @@ ADCスケールのfitを省く場合は `--adc-peak-fixed-gain 1` でgを1に固
 
 ```bash
 # 保存済みの5点和とPoisson–Gamma fit結果から加算（decode・eventbuild・再fit不要）
-./artbl 1172 --analysis adc_pair_sums --from-events \
+./artbl 1172 --analysis adc_pair_sums \
   --output-dir output/pedestal_sum_5_sigma1
 
 # 他の保存済みモデルでピーク合わせをする場合
-./artbl 1172 --analysis adc_pair_sums --adc-peak-model gamma --from-events \
+./artbl 1172 --analysis adc_pair_sums --adc-peak-model gamma \
   --output-dir output/pedestal_sum_5_sigma1
 ```
 
@@ -595,7 +668,7 @@ For the **sample index × raw ADC** density, use:
 ./artbl 1173 --analysis adc_time --adc-time-source rayraw --adc-time-axis index --decoded-dir output/decoded
 ```
 
-このモードはイベントビルドを行わず、`analysis.json` の `rayraw_streams` で選んだ各ストリームの全entryを集計します。既定の横軸は `sample`（ch内のsample index × `1000 / adc_sample_rate_mhz` ns）、`index` も指定できます。L0相対時間にはAMANEQとの照合が必要なので指定できません。ADC値は生値で、ADC時間窓カットやペデスタル補正は掛けません。出力は `output/<run>/diagnostics/rayrawN/adc_time_sample/` または `adc_time_index/` のPNG・PDF・ROOT・TSVです。`--adc-time-channels`・`--adc-time-bin-width` も使えます。ROOTとTSVに入力種別とRAYRAW entry数を記録し、物理イベント数と区別します。ADCサンプルが空のストリームは、`status=no_adc_samples` と件数をROOT・TSVに残し、PNG/PDFを省いて次へ進みます。低レベルの `build/analyze_adc_time` では `--skip-empty` を付けたときの動作です。通常の `--adc-time-source physics`（既定）は保存済み物理イベントを使います。
+このモードはイベントビルドを行わず、`analysis.json` の `rayraw_streams` で選んだ各ストリームの全entryを集計します。既定の横軸は `sample`（ch内のsample index × `1000 / adc_sample_rate_mhz` ns）、`index` も指定できます。L0相対時間にはAMANEQとの照合が必要なので指定できません。ADC値は生値で、ADC時間窓カットやペデスタル補正は掛けません。出力は `output/<run>/diagnostics/rayrawN/adc_time_sample/` または `adc_time_index/` のPNG・PDF・ROOT・TSVです。`--adc-time-channels`・`--adc-time-bin-width` も使えます。ROOTとTSVに入力種別とRAYRAW entry数を記録し、物理イベント数と区別します。ADCサンプルが空のストリームは、`status=no_adc_samples` と件数をROOT・TSVに残し、PNG/PDFを省いて次へ進みます。低レベルの `build/analyze_adc_time` では `--skip-empty` を付けたときの動作です。`--from-events` を付けると保存済み物理イベントを使います。省略時はこのRAYRAW全entryモードです。
 
 `adc_time_index/` contains the same PNG/PDF/ROOT/TSV outputs with a zero-based sample
 index. The index is counted separately for each channel in each event, in the order
@@ -687,7 +760,7 @@ ADCの点数は校正と同じ5点に制限し、異なる点数ではエラー�
 ./artbl 1172 --from-events --analysis qtc_pair_sums --output-dir output/001172_noveto
 
 # 保存済みADC和から固定倍率で加算（入力はRAYRAW entry単位）
-./artbl 1172 --from-events --analysis adc_pair_sums --output-dir output/adc_peak_window_250_410ns
+./artbl 1172 --analysis adc_pair_sums --output-dir output/adc_peak_window_250_410ns
 
 # ADC和を作るところから。run1173をpedestalとして使う例
 ./artbl 1172 --decoded-dir output/decoded --analysis pedestal_sum,adc_pair_sums \
@@ -727,12 +800,12 @@ ADCのch・最小値/任意和・点数・時間窓・RAYRAW照合方法は既�
 入力ROOTの読み込みは追加の一括ジョブごとに1回です。
 
 ```bash
-./artbl 1172 --from-events --analysis tof_qtc,tof_adc,adc_qtc \
+./artbl 1172 --analysis tof_qtc,tof_adc,adc_qtc \
   --decoded-dir output/decoded --output-dir output/001172_noveto \
   --analysis-config config/analysis_adc_window_250_410ns.json
 ```
 
-**これらはデコード済みROOTを独自に照合する診断解析です。** `--from-events`を付けても物理イベントROOTからの解析には切り替わりません。
+**これらはデコード済みROOTを独自に照合する診断解析です。** `--from-events` は指定できません。物理イベントの補正QTC和との相関は `--from-events --analysis tof_qtc_sums` を使います。
 既存と同じHR時刻補正と照合窓を使い、図ごとに必要な検出器のヒットだけを要求します。
 物理イベント上の解析は引き続き`tof_pairs`などを使用してください。
 
@@ -825,7 +898,7 @@ ROOTの`qtc_positive_required`と`qtc_validity_definition`、図のヘッダー�
 
 標準設定とMCP用プリセットの`physics.coincidence_ns`は10 nsです。LR ch0・1はオフセット補正後に窓判定・最近傍選択を行います。他のHRの`hr_sync_ns`も既定10 nsです。`coincidence_span`を明示した場合は従来の生時刻の最大幅による選別を使います。
 `lr_timestamp_ticks`は生時刻を維持し、新しい`lr_raw_dt_ns[0/1]`は生LR−MCP、`lr_dt_ns[0/1]`は補正後LR−MCPです。添字2は既存のL0差分で補正しません。`coincidence_span_ns`は生3chの最大幅を維持し、`coincidence_corrected_span_ns`を追加します。
-`lr_sync_offsets`にch0・1別の`timestamp_shift_ns`・校正ペア数、`build_config`に`lr_offset_correction`・`lr_calibration_window_ns`と時刻の定義を保存します。既存イベントROOTは書き換わらず、新条件を使うには再ビルドが必要です。
+`lr_sync_offsets`にch0〜47別の`timestamp_shift_ns`・校正ペア数（ch2は補正0、追加chは下記参照）、`build_config`に`lr_offset_correction`・`lr_calibration_window_ns`と時刻の定義を保存します。既存イベントROOTは書き換わらず、新条件を使うには再ビルドが必要です。
 
 フレームワークの`channel_diff`診断でも`analysis.json`の`channel_diff.lr_offset_correction=true`、`lr_calibration_window_ns=1000`で同じLR補正を使います。HR基準のHR−LR・RAYRAW−LRを補正し、LR基準のジョブは従来通りです。
 
@@ -834,7 +907,7 @@ ROOTの`qtc_positive_required`と`qtc_validity_definition`、図のヘッダー�
 ### baseline ADCからGaussianの予測件数を直接差し引く
 
 ```bash
-./artbl 1172 --analysis adc_pedestal_subtract
+./artbl --from-events 1172 --analysis adc_pedestal_subtract
 ```
 
 保存済みの3ファイルを使います。σはrun1173の `diagnostics/rayraw0/adc_baseline_gaussian/adc_baseline_gaussian.root`、fitする分布はrun1172の `diagnostics/rayraw0/adc_baseline/adc_baseline.root`（選別なし）、引き算の対象は `adc_baseline/adc_baseline.root`（物理イベント選別あり）です。デコードやイベントビルドは実行しません。
@@ -850,7 +923,7 @@ ROOTの`qtc_positive_required`と`qtc_validity_definition`、図のヘッダー�
 ### 実測pedestalテンプレートでのbaseline ADC差し引き
 
 ```bash
-./artbl 1172 --analysis adc_pedestal_template
+./artbl --from-events 1172 --analysis adc_pedestal_template
 ```
 
 run1173の `diagnostics/rayraw0/adc_baseline/adc_baseline.root` を実測形状テンプレートTとして使います。Gaussian fitやそのσは参照せず、横方向の移動・平滑化・rebinも行いません。run1172の選別なし `diagnostics/rayraw0/adc_baseline/adc_baseline.root` のpedestal領域で、**倍率Aだけ**をχ² fitします。選別後分布は倍率決定に使いません。
@@ -882,9 +955,9 @@ ROOTの`pedestal_reference_root`・`pedestal_run`・`target_input`・`target_run
 ADC baselineの2ch加算とpedestal差し引きは `adc_baseline_pair_sums` で実行します。
 
 ```bash
-./artbl 1172 --analysis adc_baseline_pair_sums
+./artbl --from-events 1172 --analysis adc_baseline_pair_sums
 # AC専用の設定を選ぶ場合
-./artbl 1172 --analysis adc_baseline_pair_sums --analysis-config config/analysis_ac_baseline.json
+./artbl --from-events 1172 --analysis adc_baseline_pair_sums --analysis-config config/analysis_ac_baseline.json
 ```
 
 既定は `config/analysis.json` の `adc_baseline_pair_sums` を参照します。`--analysis-config` 指定時はそのJSONに切り替わります。`src/driver/Configuration.cc` が値を検証し、`src/driver/Execute.cc` の `baselinePairSums` が `build/analyze_adc_baseline_pairs` を呼び出します。計算本体は `src/analysis/AnalyzeAdcBaselinePairs.cc`、Poisson-Gamma関数と規格化χ² fitは従来と同じ `src/analysis/AdcPeakFit.h` を使います。
@@ -1081,7 +1154,7 @@ The dedicated settings file is `config/analysis_adc_threshold.json`, section `ad
 Use the already rebuilt physical sample in the scan directory:
 
 ```bash
-./artbl 1172 --analysis adc_threshold_efficiency \
+./artbl --from-events 1172 --analysis adc_threshold_efficiency \
   --analysis-config config/analysis_adc_threshold.json \
   --config output/adc_pair_efficiency_scan_1052_1172/config/framework.json \
   --output-dir output/adc_pair_efficiency_scan_1052_1172
@@ -1111,7 +1184,7 @@ Saved threshold results can be replotted without any JSON, event processing, or 
   output/adc_pair_efficiency_scan_1052_1172/001172/adc_threshold_efficiency
 ```
 
-The normal `./artbl ... --analysis adc_threshold_efficiency` command still uses the same `analysis_adc_threshold.json` settings and now exports both y-axis versions whenever `plots` is true.
+The normal `./artbl ... --from-events --analysis adc_threshold_efficiency` command still uses the same `analysis_adc_threshold.json` settings and now exports both y-axis versions whenever `plots` is true.
 
 To regenerate both y-axis versions for all completed115 scan runs, use:
 
@@ -1135,7 +1208,7 @@ source /sw/packages/root/6.32.04/bin/thisroot.sh
 
 This is a standalone diagnostic executable, not an `./artbl --analysis` selection. It reads no `analysis.json`/`framework.json`, does not build/read physics events, and does not apply LR/MCP coincidence or veto conditions. All original records and overflow flags are retained. Each record contributes all Cartesian combinations of its X and Y **leading** hits. Empty-plane records contribute zero hit pairs; they remain in the per-record audit and total-record count. No cross-stream joining is needed for separate chamber maps.
 
-The shared firmware IP settings specify75MHz coarse time with4-bit fine count: nominal `1 TDC count = 1000/75/16 = 0.833333... ns`. This is a nominal encoded tick, not a measured timing resolution; identity of the deployed bitstream is unverified. The 15-bit TDC wraps at32768 counts (about27.307microseconds). These plots keep the encoded count with no modulo unwrapping or T0 correction. The ns axis is simply `raw_count * nominal_tick_ns`, not a calibrated absolute hit time or drift distance. Each default histogram bin spans64counts=53.333ns; this plotting bin width differs from the underlying TDC tick.
+Current JC plots adopt `1 TDC count = 0.625 ns` provisionally from the reference JC analysis. The earlier0.833333ns/count value came from shared75MHz firmware whose identity with the deployed bitstream is unverified. With the current setting,32768counts span20.48microseconds. Plots keep encoded counts without modulo unwrapping or T0 correction. The ns axis is `raw_count * nominal_tick_ns`, not a calibrated absolute hit time. Each default64-count raw-XY bin spans40ns; record stamp units remain1024ns/count.
 
 Outputs: `drift_chamber_xy.root`, `summary.tsv`, and `{upstream,downstream}_xy_tdc_{counts,ns}{,_logz}.{png,pdf}`. The unsuffixed plots have linear color scale and `_logz` uses logarithmic color scale. ROOT stores unweighted pair histograms, the complete configuration, source paths, and per-record X/Y multiplicities/overflow/pair counts. Legend Events=records with hits in both planes; Entries=hit-pair count. With multiple hits, these correlations include all possible X/Y combinations and are not reconstructed track maps. T0 and coordinate signs remain unset. Implementation: `src/analysis/diagnostics/PlotDriftChamberXY.cc`.
 
@@ -1166,7 +1239,7 @@ source /sw/packages/root/6.32.04/bin/thisroot.sh
 
 The shared `TimestampTools` reader unwraps24-bit Jet stamps (1024ns/count) into the AMANEQ epoch. For the initial diagnostic, every Jet/MCP candidate pair in the broad raw ±search window fills the raw dt histogram. Locate its maximum bin, take the median of raw dt candidates within the configured core around that bin as the offset, then fill `corrected_dt = Jet_stamp_time - MCP_time - offset` with the **identical pairs**. This is an empirical offset, not a measured stop-signal latency. The displayed core99.73% interval is conditional on that finite peak core, includes any background inside it, and must not be interpreted as a Gaussian3sigma interval or an automatically adopted event window. Full search-range histograms remain in the ROOT; raw images display offset +/- the configured half-width, corrected images display zero +/- that half-width. The local-TDC2D residual display range is controlled separately by `local_residual_plot_half_width_ns`. Raw and corrected dt plots are written with both linear y and `_logy`.
 
-Outputs: `jet_mcppmt_timing.root`, `offsets.tsv`, and per-chamber raw/corrected timestamp-difference PNG/PDF plus X/Y local-TDC versus corrected-record-residual2D plots. The two clocks stay separate: local `tdc_lead` counts are converted only to **encoded common-stop ns** using nominal0.833333ns/count. They are not directly subtracted from a global stamp or promoted to absolute hit times. Stop/stamp latency, fine phase and spatial T0 calibration remain to be established.
+Outputs: `jet_mcppmt_timing.root`, `offsets.tsv`, and per-chamber raw/corrected timestamp-difference PNG/PDF plus X/Y local-TDC versus corrected-record-residual2D plots. The two clocks stay separate: local `tdc_lead` counts are converted only to **encoded common-stop ns** using the configured local tick (currently0.625ns/count). They are not directly subtracted from a global stamp or promoted to absolute hit times. Stop/stamp latency, fine phase and spatial T0 calibration remain to be established.
 
 The ROOT audit trees `{upstream,downstream}_record_candidates` retain every Jet record, including missing timestamp/MCP-candidate rows and overflow. They store global Jet/MCP ticks (1/1024ns), raw/corrected dt, candidate count, the nearest corrected-time MCP candidate identity, and original leading ch/count vectors plus their nominal common-stop-ns conversion. Nearest candidates in this **diagnostic** may be reused and are not adopted event matches; LR/finger coincidence, MCP veto and unique-hit/event adoption conditions are not applied.2D plots use that nearest candidate and retain every leading X/Y hit from each candidate record; they do not select one position per particle. Implementation: `src/analysis/diagnostics/PlotJetMcppmtTiming.cc`.
 
@@ -1199,11 +1272,45 @@ and the complete matching configuration are saved as ROOT metadata
 `jet1_input`, `jet2_input`, `jet_matching_configuration_json`. Internal TDC arrays stay
 in their original decoded ROOT records, addressed by `jet_entry`.
 
-To use this association while rebuilding physics events, for example:
+Run-number convenience mode decodes raw input and attaches Jet records by default:
 
 ```bash
-./artbl 1172 --config config/framework_jet.json \
-  --decoded-dir ../goto/output --output-dir output/jet_coincidence_2us --analysis tof
+./build/build_events 1171
+```
+
+This reads `run001171.dat` and the RAYRAW streams (including `rayraw0/1/2_run001171.dat`)
+from `/group/itdc/tbl/hadron_tbl/2026ARTBL22/rawdata/2026artbl22/data/00`, using the
+sibling `build/decode_raw` executable. Required AMANEQ/RAYRAW0/1/2 raw files are checked
+before decoding. A decoder failure stops event building. Default ROOT outputs are
+`output/decoded/001171/`; the event file is `output/001171/events/physics/events.root`.
+These defaults are anchored to the project source directory at build time, including
+`config/drift_chambers.json`, so invocation from another working directory works.
+The current default selection is corrected LR0/LR1 +/-10 ns around MCP HR8,
+symmetric rejection of all MCP hits separated by at most 100 ns, exactly one leading per finger inside the corrected window, and no hit reuse. Jet association uses the JSON's
+`timestamp_match` section (currently +/-2000 ns and the run1172 measured offsets).
+This command does not read `framework.json`; selection defaults are in
+`src/eventbuild/BuildEvents.cc`, and run-mode paths/decode planning are in
+`src/eventbuild/BuildEventRun.h`.
+
+```bash
+# Check commands and paths without decoding or creating output.
+./build/build_events 1171 --dry-run
+# Overrides use base directories, with the six-digit run appended automatically.
+./build/build_events 1171 --raw-dir /path/to/raw --output-dir /path/to/results
+# Reuse decoded ROOT instead of decoding raw again.
+./build/build_events 1171 --decoded-dir output/decoded
+```
+
+Run mode decodes again on each invocation unless `--decoded-dir` is specified;
+`--raw-dir` and `--decoded-dir` are mutually exclusive. `--jet-config JSON` and the
+selection/window options remain overridable. The explicit ROOT-file form below keeps
+its previous exact output-directory semantics and optional Jet association.
+
+After explicitly building events with the association below, analyze them with:
+
+```bash
+./artbl 1172 --from-events --config config/framework_jet.json \
+  --output-dir output/jet_coincidence_2us --analysis tof
 ```
 
 For event building alone (no subsequent analysis), the command used for this result is:
@@ -1240,9 +1347,29 @@ name. Run1172 example:
   output/jet_coincidence_2us/001172/diagnostics/jet_tdc_peaks
 ```
 
+For the same plots **without physical-event selection or record-stamp coincidence**:
+
+```bash
+./build/plot_jet_tdc_peaks config/drift_chambers.json --all-records \
+  ../goto/output/001172/rayraw1_run001172.tree.root \
+  ../goto/output/001172/rayraw2_run001172.tree.root \
+  output/jet_all_records/001172/diagnostics/jet_tdc_peaks
+```
+
+This mode reads both decoded `tree` inputs independently, keeps every record including
+missing-stamp, hitless and overflow records, and fills all leading ch25/ch13 hits.
+It reads only `tdc`, `planes` and `internal_tdc_plot` from the JSON; no event ROOT or
+`timestamp_match` configuration is required. The legend uses `Total records` in place
+of `Matched records`. `Events` still counts records containing a hit in that plane;
+`Entries` counts leading hits. The full-record audit uses `event_number=-1`, and
+metadata `selection_mode=all_records`, `physics_events=-1` explicitly marks that
+there is no physical-event association/denominator. The four-plane layout, units,
+16-count bins, display range, linear/log-y PNG/PDF outputs are otherwise the same.
+Existing selected outputs are preserved by using the separate `jet_all_records` path.
+
 Implementation: `src/analysis/diagnostics/PlotJetTdcPeaks.cc`. Settings read from this
 JSON are `planes` (RAYRAW1/2, X ch25/Y ch13), `tdc` (32768 encoded counts;
-nominal0.833333333333 ns/count), and `internal_tdc_plot` (`bin_width_counts:16`,
+currently0.625 ns/count), and `internal_tdc_plot` (`bin_width_counts:16`,
 `display_range_ns:[0,11000]`). `timestamp_match` must agree with the event ROOT's
 saved configuration; this tool does not rematch records or change the event selection.
 It resolves the original DC ROOT inputs from saved `jet1_input`/`jet2_input` metadata,
@@ -1255,11 +1382,645 @@ audit trees), `peaks.tsv`, individual plane plots and 2x2 overviews
 `jet_tdc_peaks_counts.{png,pdf}` / `jet_tdc_peaks_ns.{png,pdf}`, all with additional
 `_logy` versions. The display is0..11000 ns; the ROOT includes the complete encoded
 range. `Events` counts matched records with at least one hit in that plane; `Entries`
-counts all leading hits. The peak is the center of the **most populated bin**, not a fit
-or a T0 estimate. At16counts/bin the width is13.333333ns.
+counts all leading hits. Legends list chamber/plane, Events, Matched records, Entries,
+Std Dev, then Overflow records; peak-bin information stays in `peaks.tsv` and is omitted
+from the plot legend. Axes are labeled `Elapsed record timestamp [ns]` (or `[count]`)
+and `hits` as requested; the plotted values remain the internal common-stop TDC,
+not the global record stamp or elapsed run time. The peak is the center of the **most populated bin**, not a fit
+or a T0 estimate. At16counts/bin the current width is10ns.
 
 For run1172, the full-range maximum-bin centers are upstream X5080counts
 (4233.333ns), upstream Y5720counts (4766.667ns), downstream X4424counts
 (3686.667ns), downstream Y4584counts (3820ns). These remain **encoded common-stop
 TDC values**, not finger-minus-Jet times or calibrated absolute drift times. No stop/L0
 identity, cable delay, T0, hit disambiguation or spatial calibration is assumed.
+
+
+### Peak-centered Jet X/Y planes (provisional coordinates)
+
+`build/plot_jet_xy_centered` reads the previously generated `jet_tdc_peaks.root`,
+including its selected-record audit, and makes upstream/downstream X/Y plots.
+Implementation: `src/analysis/diagnostics/PlotJetXYCentered.cc`. Example:
+
+```bash
+./build/plot_jet_xy_centered config/drift_chambers.json \
+  output/jet_coincidence_2us/001172/diagnostics/jet_tdc_peaks/jet_tdc_peaks.root \
+  output/jet_coincidence_2us/001172/diagnostics/jet_xy_centered
+```
+
+This is a standalone diagnostic, not a new `./artbl --analysis` name. The JSON sections
+read are `tdc`, `planes`, and `peak_centered_xy_plot`. Plane mapping and local TDC units
+must agree with the source peak ROOT. The zero point of each plane is obtained from
+the maximum-bin center of its saved `*_tdc_counts` histogram (the same peak estimator
+as the preceding1D analysis); no new fit or event selection is applied. For run1172,
+upstream X/Y zeros are5080/5720counts and downstream X/Y4424/4584counts.
+
+The plotted time coordinates are `dx_ns = (tdc_X - peak_X)*nominal_tick_ns` and
+`dy_ns = (tdc_Y - peak_Y)*nominal_tick_ns`. An additional provisional mm view uses
+each plane's supplied velocity: `x_mm = vx*dx_ns`, `y_mm = vy*dy_ns`. Positive is
+increasing encoded TDC on both axes; physical fence/zenith orientation is not calibrated.
+The existing `t0_tdc_count`, `coordinate_sign`, and spatial calibration fields remain
+unset. Centering the separate1D modes does not force the2D joint mode to be at zero.
+
+Only X/Y leading hits **within the same selected Jet record** are paired, with all
+Cartesian combinations retained, including multiple hits and overflow. A record with
+nx X hits and ny Y hits contributes nx*ny entries. No one-particle hit selection or
+cross-record/cross-chamber pairing is introduced. For run1172, upstream has19511
+records with both planes and407233 pairs; downstream17449 records with both planes
+and2812651 pairs. All19530 matched records per chamber remain in the pair-count audit.
+
+Settings `peak_centered_xy_plot.bin_width_counts:64` determine53.333ns bins and
+about2.3--2.4mm bins depending on plane velocity. Symmetric odd-bin axes put zero
+exactly at a bin center. PNG/PDF display ranges are `display_range_ns:[-2000,2000]`
+and `display_range_mm:[-80,80]`; histograms saved in `jet_xy_centered.root` keep all
+pairs over the full encoded residual range. Origin lines are red dashed lines.
+Outputs include per-chamber and combined `*_xy_centered_ns`/`*_xy_centered_mm`
+PNG/PDF (linear color and `_logz`), `summary.tsv`, and ROOT histograms, source/config
+metadata, peak origins, and per-record pair counts. `Events` is records with both planes;
+`Entries` is Cartesian hit pairs.
+
+
+### Finger/Jet timing comparison with an explicit L0 stop proxy
+
+`src/analysis/diagnostics/PlotJetFingerTiming.cc` adds the standalone executable
+`build/plot_jet_finger_timing`. It uses the same physics events and selected Jet-record
+audit as the preceding TDC analysis. **The relationship between the deployed Jet
+common-stop and the signal recorded as LR ch2/L0 is still unconfirmed.** These plots
+are a provisional calculation under the explicit assumption that common-stop follows
+LR2/L0 with a fixed latency. They must not be labeled calibrated absolute hit times.
+
+```bash
+./build/plot_jet_finger_timing config/drift_chambers.json \
+  output/jet_coincidence_2us/001172/events/physics/events.root \
+  output/jet_coincidence_2us/001172/diagnostics/jet_tdc_peaks/jet_tdc_peaks.root \
+  output/jet_coincidence_2us/001172/diagnostics/jet_finger_timing_l0_proxy
+```
+
+This executable is not an `./artbl --analysis` name. It reads `tdc`, `planes`, and
+`finger_timing_plot` from `config/drift_chambers.json`; the last section explicitly
+sets `stop_reference:"LR ch2 L0 proxy"`, `stop_l0_relation_confirmed:false`, and
+`stop_minus_l0_fixed_offset_ns:0`. No physical time calibration is asserted by that
+zero constant. If encoded local TDC is `D = stop - Jet_hit + encoding_constant`,
+and `stop = L0 + fixed_latency`, then the plotted expression
+
+`F_i = D + (raw_finger_i_time - raw_LR2_time)/1024 - configured_fixed_latency_ns`
+
+has the event dependence of `finger_i - Jet_hit`, with unknown fixed stop/encoding
+constants retained. Finger1 is LR0 and finger2 LR1. Raw finger timestamps are used;
+the LR synchronization shifts used for the MCP coincidence selection are not added
+again in these differences. The global record stamp is not subtracted from the local
+TDC. The source physics event ROOT must be exactly the one recorded in the peak
+ROOT metadata, and its matched Jet entries are checked against the selected-record
+audit. Every mapped local leading hit, including multiple hits and overflow, is kept.
+An L0 timestamp is required for the comparison; original physical-event and matched
+record ROOT files are unchanged. Missing-L0 records stay in the diagnostic audit with
+no converted values. The original-TDC overlay uses the identical L0-valid hit sample.
+
+The three curves are blue=internal TDC, red=finger1/L0 proxy, green=finger2/L0 proxy.
+`jet_finger_timing.{png,pdf}` shows the uncentered comparison for all four planes.
+`jet_finger_timing_centered.{png,pdf}` separately subtracts each curve's maximum-bin
+center so their shapes can be compared. Each has `_logy` variants and individual
+plane versions. `finger1_minus_l0`/`finger2_minus_l0` are controls over all L0-valid
+physical events. ROOT keys remain descriptive source names; short series names in
+plots belong to disposable drawing copies only.
+
+`finger_timing_plot.bin_width_counts:16` currently gives10ns bins; the historical results below used13.333333ns bins. Binning is performed
+in encoded count units, with exact integer boundary handling, then axis limits and
+filled moments are converted to ns. This preserves the original TDC bin boundaries.
+The main display range is0..11000ns and centered range-1200..1200ns; full histograms
+are retained. `peaks.tsv` records the most populated-bin centers and full-distribution
+standard deviations, with no fit. A broad distribution's maximum bin can move under
+small timing shifts/rebinning; it should not be used alone to infer a width change.
+
+Run1172 has19548 physical events, all with recorded L0. `finger1-L0` has mean
+-1176.13848ns and standard deviation1.07994ns; `finger2-L0` has mean-1171.37180ns
+and standard deviation1.14589ns. Thus the observed proxy correction is mostly a
+constant translation by about-1.17us. Full-distribution widths are almost unchanged:
+upstream X511.970ns ->511.953/511.950ns (finger1/2), upstream Y552.798ns
+->552.775/552.772ns, downstream X1151.650ns ->1151.654/1151.652ns, downstream
+Y1411.646ns ->1411.641/1411.651ns. These statistics include all retained tails/hits;
+they are not fitted signal-core widths. Peak locations still include unknown fixed
+offsets and use the finite13.333ns binning.
+
+`jet_finger_timing.root` stores full raw and centered histograms, correction controls,
+per-record raw channel/count arrays, raw reference timestamps, correction terms and
+converted proxy values, plus configuration/input/assumption metadata. The synthetic
+integration test verifies correction sign, finger identity, removal of injected stop
+jitter, missing-L0 handling, retained records/overflow, and original integer bin edges.
+
+
+### Current JC time and coordinate convention
+
+`config/drift_chambers.json` now adopts **0.625 ns/count**, provisionally following the
+reference JC analysis. The record stamp remains **1024 ns/count**; matching offsets
+and coincidence windows are unchanged. `first_hit_plot.coordinate_sign=-1` and
+`peak_centered_xy_plot.coordinate_sign=-1` define coordinates as
+`(peak_count-selected_count)*0.625`, multiplied by the plane's drift velocity for mm.
+The sign is a plotting convention, not a verified fence/zenith orientation.
+The maximum-per-record selection, peak estimator and record sample are unchanged.
+At 16 counts/bin the TDC bin width is10 ns; at64 counts/bin the XY width is40 ns.
+Historical results below that explicitly quote0.833333 ns/count used the earlier
+provisional clock setting. Existing ROOT products retain the configuration used when
+they were produced; regenerate their TDC input ROOT before using the new setting.
+
+### First Jet hit: largest encoded leading TDC per plane
+
+`src/analysis/diagnostics/PlotJetFirstHit.cc` adds standalone diagnostic
+`build/plot_jet_first_hit`. It reads the original all-hit `jet_tdc_peaks.root` selected
+record audit. The matched physical events, record identities and stamp coincidence
+conditions are reused. For each record, independently select the **numerically largest
+raw leading TDC** in X ch25 and Y ch13. An unsorted vector is searched in full; equal
+maxima use the first original vector index. A valid TDC count0 is retained. Missing
+planes remain missing. Overflow records and counts near32767 are kept; there is no
+modulo unwrapping, additional time gate, L0-proxy correction or new event rejection.
+This follows the requested numerical first-hit definition; it does not establish that
+independently chosen X/Y hits come from the same particle.
+
+```bash
+./build/plot_jet_first_hit config/drift_chambers.json \
+  output/jet_coincidence_2us/001172/diagnostics/jet_tdc_peaks/jet_tdc_peaks.root \
+  output/jet_coincidence_2us/001172/diagnostics/jet_first_hit
+```
+
+For all records without stamp matching, using each **maximum-per-record hit**
+distribution's peak as its own zero:
+
+```bash
+./build/plot_jet_first_hit config/drift_chambers.json \
+  output/jet_all_records/001172/diagnostics/jet_tdc_peaks/jet_tdc_peaks.root \
+  output/jet_all_records/001172/diagnostics/jet_first_hit_centered \
+  --center-on-first-hit-peaks
+```
+
+The flag sets the effective `first_hit_plot.origin_mode` to `first_hit_peak` for this
+invocation; `original_all_hit_peak` remains the JSON default for earlier comparisons.
+The first pass forms one maximum-TDC hit per record in each plane (including one-plane
+records), then uses its full-range maximum-bin center as the zero. The second pass
+pairs independently selected maxima within the **same** record and fills
+`dx=coordinate_sign*(max_X-zero_X)*tick`, `dy=coordinate_sign*(max_Y-zero_Y)*tick`, with optional velocity conversion
+to provisional mm. Missing-plane records do not enter XY; overflow and all encoded
+values remain. No cross-record pairing or timing cut is introduced. Source
+`selection_mode=all_records` is propagated, and `fixed_origins_json` records both the
+original all-hit peaks and the actual `xy_zero_count`/`zero_source` used. The effective
+configuration is stored in the output ROOT. A histogram mode, not a fit or a geometrical
+center calibration, defines the zero. No claim of absolute physical X/Y signs is made.
+
+This is not an `./artbl --analysis` name. JSON sections read: `tdc`, `planes`, and
+`first_hit_plot`. Settings `tdc_bin_width_counts:16` and `xy_bin_width_counts:64`
+control the1D and2D bins. The1D plots include full encoded range and a separate
+`tdc_zoom_range_ns:[0,11000]` overview. XY display ranges are
+`xy_display_range_ns:[-2000,2000]`, `xy_display_range_mm:[-80,80]`. Histograms keep
+all selected points, including those outside the display zoom. Binning uses encoded
+count units before axes and exact filled moments are scaled to ns/mm.
+
+Each1D plane histogram gets one entry per record containing a leading hit in that
+plane. XY gets **one point per record with both selected planes**, not all Cartesian
+combinations. The XY origins stay fixed to the **original all-hit** source histogram
+maximum-bin centers: upstream X/Y5080/5720counts, downstream4424/4584counts. The
+first-hit distribution's new peak is reported in `first_hit_peaks.tsv` but does not
+replace those comparison origins. `fixed_origins_json` in ROOT records the origins.
+Provisional mm is `velocity*coordinate_sign*(selected_count-original_peak_count)*nominal_tick`;
+physical X/Y signs are uncalibrated. With the current sign -1, decreasing encoded TDC is positive.
+
+Run1172 retains19530 matched records per stream. Selected1D entries are upstream
+X19511/Y19511, downstream X17717/Y18590. XY entries are upstream19511 and
+downstream17449, equal to their `Events` counts. The largest-TDC1D peak centers are
+upstream X5608counts (4673.333ns), upstream Y5720counts (4766.667ns), downstream
+X4856counts (4046.667ns), downstream Y4840counts (4033.333ns). Downstream X has5
+selected values at32767 and Y2; these are kept according to the numerical selection.
+
+Outputs in the separate `jet_first_hit` directory:
+- `jet_first_hit.root`: full count/ns1D and fixed-origin ns/mm2D histograms, config,
+  input/origin metadata, and `rayraw{1,2}_first_hits` audit trees with raw input hit
+  multiplicity, selected value, original vector index, validity flags and overflow.
+  Every matched record is kept, including missing planes (count/index-1, timesNaN).
+- `jet_first_tdc_ns`/`jet_first_tdc_counts`: four-plane PNG/PDF overviews, linear and
+  `_logy`; `jet_first_tdc_ns_zoom` provides the configured time zoom. Individual
+  plane plots are also saved.
+- `jet_first_xy_ns`/`jet_first_xy_mm`: combined upstream(left)/downstream(right) and
+  individual chamber PNG/PDF, linear color and `_logz`.
+- `summary.tsv`, `first_hit_peaks.tsv`, configuration/log/validation sidecars.
+
+The synthetic integration test checks unsorted hits, duplicate maxima, original vector
+indices, valid count0, raw32767, missing planes, retained overflow/records, fixed
+original origins and one selected XY point per valid record. The run1172 audit also
+compares every selected maximum/index to the original saved record arrays.
+
+
+### All Jet channels and missing-X/Y diagnostics
+
+```bash
+./build/survey_jet_channels config/drift_chambers.json \
+  ../goto/output/001172/rayraw1_run001172.tree.root \
+  ../goto/output/001172/rayraw2_run001172.tree.root \
+  output/jet_all_records/001172/diagnostics/jet_channel_survey
+```
+
+Implementation: `src/analysis/diagnostics/SurveyJetChannels.cc`; standalone C++ diagnostic,
+not an `./artbl --analysis` name. Reads `tdc`, `planes`, and `channel_survey` from the
+JSON. Input streams are processed independently even if record counts/event sequences
+differ. All128 encoded channel IDs are counted, with plots for at least ch0..31 and
+any higher observed IDs. There is no physical-event selection, stamp requirement,
+TDC gate, overflow rejection or modulo unwrapping. Units remain0.625ns/count.
+For each channel/record, leading multiplicity includes zero, and the numerically
+largest leading TDC is selected (ties retain the first original vector index).
+The >=16-hit fraction is reported per all records and per records with a hit; it is
+an at-capacity indicator, not proof that this channel caused the record overflow.
+
+Reference X/Y channels come from `planes` (currently25/13). The exclusive categories
+are `xy_present`, `x_missing_only`, `y_missing_only`, and `xy_missing`; missing means
+**no leading hit anywhere in the record**, independently of trailing presence.
+Inclusive `x_missing_any`/`y_missing_any` also include `xy_missing`. For every group,
+leading, trailing, either-edge and >=16-hit presence of every channel is counted using
+the group's record count as denominator. `other_channels_have_leading` excludes
+ch25/13. Upstream alternate X/Y groups use the reference-code candidates, excluding
+the reference channel itself. They are hypotheses only; no downstream grouping is
+assumed. Presence alone does not establish a corresponding physical track.
+
+Maxima are correlated with each reference **within the same record only**, conditional
+on both channels having a leading hit. The plotted difference is
+`(max_count_channel-max_count_reference)*tick`, not an absolute global hit timestamp.
+Pearson/mean/std use all pairs, including full-range tails. Correlation bin width is
+configured in counts; displayed difference ranges and the maximum-TDC overview range
+do not reject hits.
+
+Outputs:
+- `jet_channel_survey.root`: maximum TDC count/ns histograms, multiplicity distributions,
+  reference correlations/differences, conditional presence matrices, and full-record
+  audit trees with128-element leading/trailing counts, maxima and original indices.
+- `channel_summary.tsv`, `multiplicity.tsv`, `correlations.tsv`,
+  `conditional_presence.tsv`, `missing_xy_summary.tsv`, `summary.json`, `config_used.json`.
+- `rayraw{1,2}_occupancy`, conditional leading/any-edge/capacity percentage PNG/PDF maps,
+  multi-page `rayraw{1,2}_maximum_tdc_ns.pdf`, per-channel maximum/multiplicity plots,
+  and four-panel correlation/difference plots. White zero-content map cells mean0%;
+  a reserved top row holds the legend. Empty-denominator groups have no estimated rate.
+- `--no-plots` preserves ROOT/tables but skips image generation.
+
+The synthetic integration test includes independently sized streams, stamp absence,
+leading-only/trailing-only/empty records, valid zero/high encoded counts, unsorted
+maxima, a channel above31,16-hit saturation and conditional-group denominators.
+
+
+### 入力モード統一に伴うジョブ実行の変更
+
+`run_adc_pair_efficiency_scan.sh` は物理イベントを事前に作成してから投入します。スクリプト内の選別ありbaseline・ペア和には `--from-events` を指定し、選別なしbaselineには指定しません。`run_adc_threshold_scan.sh` の閾値効率も `--from-events` を指定します。既存スキャンのruntimeコピーや出力ROOTは変更しません。
+
+入力モードの検証は `src/driver/Configuration.cc` の `analysesForMode`、ADC sourceの自動決定・矛盾検証は `src/driver/Arguments.cc`、実行と `analysis_input.json` の保存は `src/driver/Execute.cc` にあります。解析式・fit関数・JSONの数値設定・既存ROOTは変更していません。
+
+
+### run1172でのMCP・finger多重ヒット条件の比較（2026-12-12）
+
+入力は `output/decoded/001172/run001172.root` と `rayraw0_run001172.tree.root`。全条件で同じオフセット推定・補正後±10 ns・MCP 100 nsを使用し、Jetを要求せずイベントビルドのみ比較しました。変更前のビルダー実行ファイルも保存して対照に使いました。
+
+| 条件 | 採用イベント | 旧条件からの減少 |
+| --- | ---: | ---: |
+| 旧条件：MCP先頭のみ採用・finger最近傍 | 19,548 | 0 |
+| MCP近接群を全員除外のみ追加 | 19,317 | 231 |
+| finger窓内複数ヒット除外のみ追加 | 19,548 | 0 |
+| 両条件を追加（新しい既定） | 19,317 | 231（約1.18%） |
+
+新しいイベントROOTは `output/event_multihit_check/001172/events/physics/events.root`、比較表は同じrunフォルダの `comparison.tsv` / `comparison.json` です。今回のrunでは全MCP候補についてfinger±10 ns窓内に複数leadingのあるケースは0件でした。全MCP 104,648ヒットのうち1,703ヒットが近接群に属し、その中で旧条件で採用されていた231件が除外されました。従来の `output/001172` と既存の解析結果は再生成していません。
+
+
+### MCP前後1 µsのIsolation条件による閾値効率マップ
+
+2026-12-13のスキャンは `output/mcp_isolation_1us/` に保存します。1052〜1172の115 runを対象に、全MCP leadingに対して前後1000 ns以内の他MCPがある候補を両方とも除外し、オフセット補正後±10 nsのLR ch0・ch1を各1ヒット必須として再構築します。run1172は同条件で作成・検証済みの19,315イベントを再利用します。位置表は既存の `efficiency_scan_1052_1172.tsv` と `efficiency_scan_ac60_edges.tsv` をコピーし、再取得や座標変更は行っていません。
+
+実行制御は `scripts/run_adc_isolation_scan.sh`、完了後の監査・マップ生成は `scripts/finish_adc_isolation_scan.sh` です。実際のジョブは同じスクリプトを含む `threshold_method/runtime/` の固定コピーを使用します。LSFのqueue aへ4ワーカー（job 69981474）、完了後の監査・マップへjob 69982483を投入しました。
+
+`threshold_method/build_arguments.txt` がbuilderの実行引数です。`--mcppmt-veto-ns 1000 --mcppmt-veto-policy reject_all --coincidence-window-ns 10 --finger-hit-policy single` を明示し、`input_manifest.tsv` の既存decoded ROOTからイベントを作ります。builderはframework JSONを読みません。ADC処理は `threshold_method/analysis.json`（`config/analysis_adc_threshold.json` のコピー）を読み、物理イベントのbaseline5点和と固定pedestalの99.865%分位点による効率を計算します。pedestal1173の形状・P・run1172のCを `reference/calibration_pairs_1172.root` に固定し、156/192 ADCの閾値を全runで共用します。分母はADCの欠損・窓外も含む全物理イベントです。
+
+```bash
+# ワーカー1本、または指定runの再実行。完了済みは保存ハッシュを確認してスキップ。
+bash scripts/run_adc_isolation_scan.sh output/mcp_isolation_1us 1 4
+bash scripts/run_adc_isolation_scan.sh output/mcp_isolation_1us --run 1052
+# 全115 run完了後の監査・マップ再生成。
+bash scripts/finish_adc_isolation_scan.sh output/mcp_isolation_1us
+```
+
+`threshold_method/runtime/AuditIsolationScan.cc` はイベントROOTのIsolation/finger条件、分母、ADC sample窓、固定P/Cを検証します。元pedestalペア値をソートして分位点の属する幅2 ADCのbin上端を独立に再計算し、各runのbaseline値から信号数・効率・二項統計誤差も再計算します。監査を通った全runだけを既存の `finish_adc_threshold_scan.sh` で集約します。反復座標は分子・分母を合算します。
+
+図は `threshold_method/maps_all/` と `threshold_method/maps_ac60_edges/`、監査表は `threshold_method/audit/run_results.tsv`、集計は `threshold_method/threshold_results.tsv` です。どちらのマップもx・yを−4〜4 cmに揃え、統計誤差を表示します。辺を含む選択は61 run／60地点です。全runの選別後イベント・baseline ROOT・効率ROOT・線形/対数分布を保存します。
+
+run1172の現行Isolationイベントでの補正QTC–QTC相関は、`001172/tof_qtc_sums/qtc_qtc/` に全10組のPNG/PDF/ROOTを保存しています。TOFは固定倍率で両端を足し、MCP-PMTは単独QTCです。`qtc_qtc_all.png/pdf/root` は既存10組のヒストグラムをそのまま並べた一覧で、ビンやカットは変更しません。再作成マクロは `threshold_method/runtime/PlotQtcQtcOverview.C` です。
+
+
+### 同じTOFシンチのPMT1–PMT2 QTC相関
+
+`qtc_pair_sums` は、ピーク合わせの加算分布に加え、同じシンチの両端について補正前のQTC–QTCヒストグラムを出力します。横軸はPMT1、縦軸はPMT2の生QTC [ns]。同じ保存済み物理イベント内で、比較する両QTCが存在し、有限かつ0より大きい場合だけFillします。TOFのTDC・ADC・別の検出器のQTCは追加要求しません。倍率はこの二次元分布には掛けません。
+
+```bash
+./artbl 1172 --from-events --analysis qtc_pair_sums --output-dir output/event_multihit_check
+```
+
+対応はイベントROOTの `channel_map` から取得します。標準配線では、TOF 1st 40 mmがHR ch9×10、1st 50 mmがch11×12、2nd 50 mmがch13×14、1st 120 mmがch16×17です。
+
+出力は `qtc_pair_sums/pmt_qtc_qtc_all.png/pdf`（4台まとめ）、`<detector>__pmt_qtc_qtc.png/pdf`（各台）、それぞれの `_logz` 版です。`qtc_pair_sums.root` に同名のTH2Dを保存し、`pmt_qtc_qtc_summary.tsv` に件数・ch・bin幅・相関係数を記録します。既定bin幅は両軸2 nsで、`--qtc-bin-width` で変更できます。`--hist-x-range`・`--hist-y-range`・`--hist-bin-width`・`--hist-y-bin-width` など共通の表示引数も使えます。各軸の全測定範囲を保持し、画像の右上にEntries・StdDev X/Yを表示します。fitは行いません。
+
+実装は `src/analysis/AnalyzeQtcPairSums.cc` の `pmtCorrelation` / `drawPmtCorrelation` です。`config/analysis.json` の `qtc_pair_sums.fixed_scales` は従来の加算分布の倍率として引き続き使い、この未補正QTC–QTC分布は倍率に依存しません。追加のJSONキーはありません。
+
+異なるTOF同士のPMT1同士・PMT2同士（および各PMTとMCP）の比較は、既存の `--analysis tof_pairs` が `tof_pairs/<detectorA>__<detectorB>__qtc_qtc.png/pdf` に出力します。同じシンチ内の両端比較とは別の図です。
+
+
+### 個別PMTのQTC–QTC相関（物理イベント）
+
+`tof_qtc_sums` には、従来の補正QTC和10組に加えて、個別PMTの未補正QTC相関を追加しています。`src/analysis/common/EventPmtQtcCorrelations.h` が、イベントROOTの `channel_map` から配線を読み、同じTOFのPMT1対2を4組、異なるTOFの同じPMT番号同士を12組、各PMT対MCP-PMTを8組作ります。両方のQTCが存在し、有限かつ正の場合だけ、同じevent entryの値をFillします。他のPMTやTOFの追加カット、倍率補正、fitは行いません。event_numberの重複があっても異なるentryは別イベントとして扱います。
+
+```bash
+./artbl 1172 --from-events --analysis tof_qtc_sums --output-dir output/mcp_isolation_1us
+# 個別PMTの24図だけ再作成（イベントの再ビルド・fitはしない）
+env LD_LIBRARY_PATH=/sw/packages/root/6.32.04/lib ./build/analyze_event_qtc_tof \
+  output/mcp_isolation_1us/001172/events/physics/events.root \
+  output/mcp_isolation_1us/001172/tof_qtc_sums --pmt-qtc-only
+```
+
+通常のartbl実行では `config/framework.json` と `config/analysis.json` を読みます。個別PMT専用コマンドはJSON・スケール表を読まず、指定したイベントROOTだけを使います。出力は `tof_qtc_sums/qtc_qtc_pmts/` で、`within_tof_all.png/pdf` が同じTOF内4組、`between_tof_same_pmt_all.png/pdf` が異なるTOF同士12組、`pmt_mcppmt_all.png/pdf` がMCPとの8組です。24組それぞれのPNG/PDF、`qtc_qtc_pmts.root`（TH2D・照合したevent entryと生QTC・build設定）、件数表 `summary.tsv` も保存します。
+
+### イベント選別なしの個別PMT QTC–QTC相関
+
+```bash
+./artbl 1172 --analysis pmt_qtc_qtc --decoded-dir output/decoded \
+  --output-dir output/qtc_unselected
+```
+
+`--from-events` は付けません。`src/analysis/diagnostics/PlotPmtQtcQtc.cc` がdecoded AMANEQのHR QTC leadingを直接読みます。MCP TDC・LR finger・Isolation・物理イベントROOT・ADCを要求せず、物理イベントも作りません。TOF内4組、異なるTOFの同じPMT番号12組、各PMT対MCP QTC8組の計24組を作ります。配線はevent builderと共通の `src/eventbuild/DetectorMapping.h`（`hrNames`）です。
+
+相関を作るための2ch間の時刻照合だけを行います。各組の横軸chの全leadingに対し、縦軸chの最近傍を生時刻の±1000 nsで探し、横軸時刻−縦軸時刻の平均を縦軸chのoffsetにします。そのoffsetを加えた縦軸時刻が横軸時刻の±10 ns以内にある最近傍を採用し、両方のpacked TOTが正の場合だけ、各TOT/1024をQTC [ns]としてFillします。倍率補正・pedestal補正・fitは行いません。物理イベント条件による選別なしでも、比較する2本のQTCの存在とこの時刻照合は必要です。診断解析なので照合相手の再利用を許し、実際の再利用件数を表に記録します。raw ROOTの同じentryは物理イベントを意味しないため、entry番号では照合しません。
+
+設定は `config/analysis.json` の `pmt_qtc_qtc.arguments` です。既定値は `--window-ns 10 --calibration-window-ns 1000 --bin-width 2`。省略された同セクションには同じ既定値を補います。`config/framework.json` は入力・出力などの共通設定として読みます。ドライバの登録とコマンド生成は `Configuration.cc` / `AnalysisPlan.cc` です。通常の `--hist-x-range` / `--hist-y-range` / `--hist-bin-width` / `--hist-y-bin-width` も利用できます。既存の物理イベント用 `qtc_pair_sums`・`tof_qtc_sums` は従来どおり `--from-events` が必要です。
+
+出力は `output/qtc_unselected/001172/diagnostics/pmt_qtc_qtc/`。`within_tof_all` がTOF内4組、`between_tof_same_pmt_all` がTOF間12組、`pmt_mcppmt_all` がMCPとの8組です。各図はPNG/PDF、対数版は `_logz` 付きです。ROOTには24組のTH2D・照合後の時刻差・offset等の設定・照合元のentry/hit番号とQTCを保存し、`summary.tsv` に元ヒット数・offset・照合数・正QTCペア数・再利用数を記録します。図のEntriesは物理イベント数ではなく照合されたQTCペア数です。
+
+run1172では同じTOF内の正QTCペア数が40mm=179243、1st50mm=206475、2nd50mm=202505、120mm=218372でした。全24組で照合相手の再利用は0件です。`pmt_qtc_unselected_integration` はMCP TDC・LR・RAYRAW・イベントROOTが存在しないfixtureで、異なるraw entry間の照合、offsetの符号、欠損・0 QTC・窓外ヒット・trailing除外・全24組を検証します。
+
+### run1172の個別PMT相関：TOF各端のQTC < 1.6 MIP
+
+```bash
+./artbl 1172 --analysis pmt_qtc_qtc --decoded-dir output/decoded \
+  --analysis-config config/analysis_qtc_1172_mip16.json \
+  --output-dir output/qtc_unselected_mip16
+```
+
+直前の「イベント選別なし」の生QTCヒット照合を維持し、比較する各TOF PMTについて `0 < QTC < 1.6 * MPV_ch` を要求します。`MPV_ch` は `output/mcp_isolation_1us/001172/qtc_landau/qtc_landau.root` の単一Landau fit（±1 µs Isolationの物理イベントから得た既存fit）のphysical MPVです。未選別分布へのfitのやり直しは行いません。HR ch9/10/11/12/13/14/16/17にそれぞれ適用し、MCP QTC ch18は上限なしです。比較していないchのQTCは要求しません。上限と同じ値も除外し、カットなし全ヒットで決めた時刻offset・±10 nsの照合を変えません。軸は補正前QTC [ns]、bin幅2 nsで、軸範囲はカットなしと同じです。赤い破線が1.6 MIP上限です。
+
+実装は `src/analysis/diagnostics/PlotPmtQtcQtc.cc` の `--mip-fit-root` / `--max-mip`。2引数は同時指定が必要で、省略時は従来どおり上限なしです。単一Landau fitの収束・共分散・正のMPVを8chで確認し、不備があれば解析前にエラーにします。設定は `config/analysis_qtc_1172_mip16.json` の `pmt_qtc_qtc.arguments`（共通入力設定は `config/framework.json`）です。既定の `config/analysis.json` にはMIPカットを加えていません。
+
+出力は `output/qtc_unselected_mip16/001172/diagnostics/pmt_qtc_qtc/`。全24組の線形/対数PNG/PDFとROOTを保存します。`mip_cuts.tsv` は各chのMPVと上限、`summary.tsv` は正QTCペア数・MIP除外数・採用ペア数を記録します。ROOTにも参照fitパス、fit元イベントパス、MPV・上限・カット定義を保存します。TOF内4組の採用ペア数は139521 / 161320 / 150960 / 164936です。
+
+統合テストは既存の未選別モードに加え、1.6 MIP上限と等しいQTCの除外、比較していないchへのカットの非適用、MCPにLandau fitも上限も不要なことを確認します。実runの追加監査は `output/qtc_unselected_mip16/001172/ValidateMipCut.C` で、カット前ROOTのペアごとのentry/hit番号から対象行だけを独立に抽出し、全24組の出力行・QTC・時刻差・ヒストグラム件数と照合します。
+
+### 同じ1.6 MIPカットを現在の物理イベントにも適用
+
+```bash
+./artbl 1172 --from-events --analysis pmt_qtc_qtc \
+  --analysis-config config/analysis_qtc_1172_mip16.json \
+  --output-dir output/mcp_isolation_1us
+```
+
+`pmt_qtc_qtc` は `--from-events` の有無で入力を切り替えます。付けると指定出力runの `events/physics/events.root` だけを読み、保存済みの同じevent entry内のQTCを使います。decodedデータ・RAYRAW・inputs.jsonを要求せず、再イベントビルド・追加の時刻照合はしません。run1172の現在の入力はMCP前後1 µs Isolationの19315物理イベントです。比較する両QTCが正で、TOF PMTのQTCが各chのLandau MPVの1.6倍未満の場合にFillします。MCP QTCは上限なし、比較していないchには追加条件なしです。MPV参照先とカット定義は未選別版と同じです。
+
+`src/driver/Configuration.cc` / `Execute.cc` が入力を切り替え、物理イベント版は `AnalyzeEventQtcTof.cc --pmt-qtc-only` → `common/EventPmtQtcCorrelations.h` を呼びます。保存済み単一Landau fitの検証・MPV読込は `common/LandauMipCut.h` にまとめ、未選別版とも共用します。設定は同じ `config/analysis_qtc_1172_mip16.json` の `pmt_qtc_qtc.arguments`。`--bin-width`・MIP設定・`--no-plots` を物理版に渡し、生ヒット照合用の `--window-ns` / `--calibration-window-ns` は使用しません。共通設定は `config/framework.json` です。MIP引数を省けば物理イベント版も上限なしになります。
+
+MIPカットありの出力は `output/mcp_isolation_1us/001172/pmt_qtc_qtc_mip_cut/qtc_qtc_pmts/`、MIPカットなしは `001172/pmt_qtc_qtc/qtc_qtc_pmts/` です。24組のPNG/PDFと各グループ一覧を線形・対数（`_logz`）で保存します。`summary.tsv` は全物理イベント数、各図のカット前正QTC件数、カット除外件数、採用件数です。ROOTに元event entry/event_number/QTCとbuild_config、MPV・上限・参照fit情報も保存します。`tof_qtc_sums` の他の図にはこのカットを暗黙に掛けません。
+
+run1172の物理イベント版では、TOF内4組のカット前→後が18932→14908、19269→14853、19210→14028、18942→14092でした。`pmt_qtc_qtc_mip_cut/ValidatePhysicsMipCut.C` がカット前の全24組のevent entry/event_number/QTCから独立に1.6 MIP未満の部分集合を取り、出力行・ヒストグラム件数と一致することを確認します。物理イベント・未選別入力の統合テストとドライバ設定・実行テストも通過しています。
+
+### 現在の物理イベントでの個別PMT TOF–QTC：1.6 MIP上限
+
+```bash
+./artbl 1172 --from-events --analysis tof_pairs \
+  --config config/framework_qtc_1172_mip16.json \
+  --analysis-config config/analysis_qtc_1172_mip16.json \
+  --output-dir output/mcp_isolation_1us_mip16
+```
+
+既存の `src/analysis/AnalyzeTofPairs.cc` を使用し、解析アルゴリズムは変更していません。**この解析のカット設定は `--config` 側**の `config/framework_qtc_1172_mip16.json` → `tof_pairs.qtc_cuts_ns` です。run1172の保存済Landau MPVの1.6倍を8個のTOF PMTごとのns上限に書き込んでいます（上限除外）。正QTCを要求し、MCP QTCは上限なしです。`pair_qtc_cuts_ns` とregionsは空です。`--analysis-config` は共通のヒストグラム出力などの設定を読みますが、その `pmt_qtc_qtc.arguments` は `tof_pairs` には適用されません。
+
+`output/mcp_isolation_1us_mip16/001172/events/physics/events.root` は、元の `output/mcp_isolation_1us/001172/events/physics/events.root` を指すシンボリックリンクです。現在の19315イベントをそのまま使用し、イベント再ビルド・イベントファイルの変更はありません。入力SHA256を `tof_qtc_setup.json` に保存し、実行後も同一であることを確認しています。
+
+TOFはoffset補正後の `stop mean(hr_dt_ns) - start mean(hr_dt_ns)`。二端読みTOFは両TDCが必要です。全10検出器組について各PMTの個別QTCを横軸にし、カット後は**その組に属する全TOF PMT**を1.6 MIP未満、MCPを含む全参加QTCを正として選びます。他の検出器は要求しません。したがってQTC–QTCの「描いている2本だけのカット」より、TOF–QTCの採用数が少なくなる場合があります。QTCは倍率補正前のns、横軸0–800 ns（bin幅2 ns）、縦軸−10–10 nsです。
+
+出力は `output/mcp_isolation_1us_mip16/001172/tof_pairs/`。`tof_qtc_all_before_fit.pdf` は10組の分布のみをまとめた10ページ、`tof_qtc_all_fit_overlay.pdf` はfitを重ねた10ページです。各ページの左はQTCカット前、右は1.6 MIPカット後で、赤破線は各PMTのQTC上限です。個別の図は `<det1>__<det2>__qtc_tof_before_fit.png/pdf` と `...after_fit.png/pdf`。fitは従来の `a+b/sqrt(QTC-pedestal)` の3パラメータです。カット後の36系列のうち31系列はfit_failedで、有効なfitとして採用していません（詳細は `fit_results.tsv`）。分布・採用数はfitの成功に依存しません。
+
+`output/mcp_isolation_1us_mip16/001172/ValidateTofQtc.C` が元の物理イベントとLandau MPVから全10組のカット条件を独立に再計算し、TOFヒストグラムおよび36個のカット後TOF–QTCヒストグラムのEntries、集計表と一致することを確認します。図のEntriesは各組でカットを通った物理イベント数です。
+
+### run1172の補正PMT和TOF–QTC：両方高MIPだけ除外する閾値比較
+
+```bash
+# 既存の現在イベントを用い、7条件をすべて実行
+bash scripts/run_qtc_mip_scan.sh 1172 output/mcp_isolation_1us
+# PMT和を基準に、2台とも1.6 MIP以上の場合だけ除外する例
+./artbl 1172 --from-events --analysis tof_qtc_sums \
+  --analysis-config config/analysis_qtc_sums_reject_both_high_sum_mip1p6.json \
+  --output-dir output/mcp_isolation_1us
+```
+
+全条件でMCP前後1 µs Isolationの同じ19315物理イベントを再利用します。TOFの横軸は `Qsum = Q1 + C*Q2`、MCP-PMTは単独QTC。Cは `config/qtc_pair_scales_001172.tsv` に固定、各PMTの1 MIPは `output/mcp_isolation_1us/001172/qtc_landau/qtc_landau.root` の保存済単一Landauのphysical MPVを使います。フィットのやり直しやpedestal減算はありません。TOFは既存どおりoffset補正後の両端平均TDCの差です。
+
+`config/analysis_qtc_sums_*.json` の **`detector_correlations.mip_selection`** がこの解析の設定です。共通設定は既定の `config/framework.json`。`tof_pairs.qtc_cuts_ns` や `pmt_qtc_qtc.arguments` のカットを `tof_qtc_sums` に暗黙に適用しません。追加の設定は次のとおりです。
+
+| キー | 意味 |
+|---|---|
+| `policy: none` | 従来のカットなし。`threshold` / `fit_root` はnull |
+| `policy: each_end_below` | 参加する全TOF PMTを個別に `Q < threshold*MPV` とする。MCPを含め参加QTCは正、MCPに上限なし |
+| `policy: reject_both_high` | TOF–TOF組において2台とも高MIPなら除外。片方だけ高いイベントは残す。TOF–MCP組は変更しない |
+| `basis: both_ends` | 各TOFが高MIPである条件は、両端PMTがそれぞれ `Q >= threshold*MPV`。2台で計4本すべて高いときだけ除外 |
+| `basis: sum` | 各TOFが高MIPである条件は、`Qsum >= threshold*(MPV1+C*MPV2)`。つまり補正PMT和を `MPV1+C*MPV2` で割った値で判定 |
+| `threshold` / `fit_root` | 1.6 / 2.0 / 3.0 MIPと保存済Landau ROOT。カット有効時は両方必須 |
+
+2種類の高MIP判定は、それぞれ1.6・2.0・3.0 MIPで実行します。それに従来の各PMT1.6 MIP上限を加えた計7条件です。閾値と等しい値も高MIPに含めます。TOF–TOFの両方高MIP判定では、両方のQTC和を測定できる（全4 PMTが存在して正である）イベントを判定対象とします。欠損・0 QTCで判定できないものは `missing_for_mip_cut` に、閾値による除外は `rejected_mip` に別々に記録します。他の検出器への条件は追加しません。MCPは高MIPと判定せず、TOF–MCPの各曲線はカットなしと同じイベントを使います。
+
+実装は `src/analysis/AnalyzeEventQtcTof.cc`、fit結果とパネル出力は `common/DetectorQtcPanels.h`、JSON検証・引数生成は `src/driver/Configuration.cc` / `Execute.cc`。単体コマンドでは `--mip-fit-root FILE --max-mip 1.6 --detector-mip-policy reject_both_high --detector-mip-basis sum` などを指定します。`common/LandauMipCut.h` が保存済fitとMPVの妥当性を確認します。`--pmt-qtc-only` の従来の個別PMTモードはそのままです。
+
+出力フォルダはrun出力内の `tof_qtc_sums_each_end_below_mip1.6/` および `tof_qtc_sums_reject_both_high_{both_ends|sum}_mip{1.6|2.0|3.0}/`。各条件で全10組の二段パネル（各TOFは補正PMT和、MCPは単独。左は分布、右はfit重ね描き）・元event entry・QTC・TOF・profile・fit結果・採用数表を保存します。`mip_reference.tsv` に各PMTのMPV、固定C、補正和1 MIP基準を記録します。全条件の各組・各段のbinと軸はカット前に決めたものを共用します。
+
+比較図は `output/mcp_isolation_1us/001172/qtc_mip_scan/`。`both_ends_threshold_comparison.pdf` / `sum_threshold_comparison.pdf` は、左からカットなし・1.6・2.0・3.0 MIP、上下は比較する2検出器です。各PDFは10ページ（全10組）。`_logz.pdf` は対数、`_zoom` 版はTOFの表示を±2 nsに拡大しただけでFill・採用数は同じです。TOF–TOFの比較用カットなし列も両方のQTC和が測定できる共通母集団に揃えています。MCP組の基準は変更しません。`tof_qtc_sums_each_end_below_mip1.6_all.pdf` は従来の各PMT上限で作ったPMT和の全10組、他の条件の `_all.pdf` も保存します。
+
+`qtc_mip_scan/AuditMipScan.C` は元のイベントから独立に両判定を再計算し、カットなしも含む160 ROOTファイルのevent entry/event_number・QTC和・TOF・Entries・profile数・overflowと一致することを確認します。`audit_counts.tsv` / `selection_counts.tsv` が件数表。従来の各PMT1.6 MIPの採用数が前回の `tof_pairs` と全10組で一致すること、閾値を上げると採用数が減らないこと、PMT和判定の採用数が両端判定以下になることも確認しています。統合テストには、閾値と等しいケース、片方のTOFだけ高いケース、片端だけ非常に高くPMT和だけが閾値を超えるケース、欠損、MCPの除外、ch配線の入替えを含みます。
+
+1st40mm対1st50mmでは、共通のQTC測定可能イベント18897件に対し、両端判定の採用数は1.6/2.0/3.0 MIPで16688/17395/18897件、PMT和判定は16632/17187/18896件でした。7条件の140本のfitのうち12本はfit_failedで、有効なfitとして扱っていません（`fit_status_counts.tsv`）。分布・イベント選択・検証はfitの成否に依存しません。
+
+### 相手側QTCを100 ns刻みで制限したTOF–QTC（run1172）
+
+```bash
+bash scripts/run_qtc_tof_slices.sh 1172 100
+```
+
+実装は `src/analysis/diagnostics/PlotQtcTofSlices.C`、起動は上記Bashスクリプトです。**JSONは読みません**。既存の `output/mcp_isolation_1us/001172/tof_qtc_sums/qtc_qtc/tof_1st_40mm__mcppmt__qtc_qtc.root` の `events` を読みます。この入力には現在の物理イベント選別、run1172固定倍率による40mmのQTC和、offset補正後TOFが保存されています。イベント再ビルド・再fit・追加のMIPカットは行いません。40mmを横軸にする場合はMCPのQTC、MCPを横軸にする場合は40mmのQTC和を `100*k <= QTC < 100*(k+1)` nsで制限します。両方の正QTCが測定できる共通18796イベントが母集団です。TOFの符号は `MCP時刻 − 40mm両端平均時刻`。
+
+出力は `output/mcp_isolation_1us/001172/qtc_mip_scan/other_qtc_100ns/tof_1st_40mm__mcppmt/`。`tof_1st_40mm_gated_by_mcppmt_*` と `mcppmt_gated_by_tof_1st_40mm_*` の2方向を保存します。`_full.pdf` はTOF表示±10 ns、`_zoom.pdf` は±2 nsで、`_logz` は色のみ対数表示です。各ページに共通母集団と最大5区間を並べ、区間別PNG/PDFも保存します。TOF表示範囲でイベントをカットしません。`summary.tsv` に区間と件数、`qtc_tof_slices.root` に全ヒストグラム・元event entry/event_number・区間・QTC・TOFを保存します。
+
+`AuditQtcSlices.C` / `audit.log` は出力フォルダ内の検証記録です。元18796件が各方向で重複・欠落なく分割され、全20区間の全bin（underflow/overflow含む）が元ROOTのイベント値と一致することを確認しています。
+
+### 未選別の各ch QTC一次元分布（run1172）
+
+```bash
+./artbl 1172 --analysis rate_qtc --decoded-dir output/decoded \
+  --output-dir output/qtc_unselected \
+  --analysis-config config/analysis_qtc_unselected_1d.json
+# QTC用9chの一覧・検出器名付き個別図を作る（同じヒストグラムの表示）
+env LD_LIBRARY_PATH=/sw/packages/root/6.32.04/lib \
+  /sw/packages/root/6.32.04/bin/root -l -b -q \
+  'src/analysis/diagnostics/PlotQtcPmts.C("output/qtc_unselected/001172/diagnostics/hr/rate_qtc/hr_qtc.root","output/qtc_unselected/001172/qtc_pmts")'
+```
+
+**`--from-events` を付けません**。入力は `output/decoded/001172/run001172.root` の未選別AMANEQです。既存 `src/analysis/diagnostics/PlotHrRateQtc.cc` の `makeQtc()` が、HR/LR各32chについてleadingの正packed TOTを独立にFillします。HRは `tot/1024` ns、LRは `tot` ns。コインシデンス、finger/MCP条件、Isolation、MIPカット、倍率補正・fitはありません。0 TOTはQTC未測定として除外し、`qtc_summary.tsv` に `zero_tot` として数えます。Entriesは物理イベント数ではなく各chの測定可能QTCパルス数です。
+
+追加設定は `config/analysis_qtc_unselected_1d.json` → `rate_qtc`（mode=qtc、boards=hr/lr、packed TOT）と `histogram_output`（表示0–800 ns、bin幅2 ns）。共通の `config/framework.json` もドライバが読みますが、物理イベントをビルド・選別しません。QTCヒストグラム自体は0–65536 nsを2 ns幅で保存しており、表示外も含めてFillします。最大許容幅65536 nsはHR/LRのpacked TOTの全有効範囲を覆うため、今回の集計に幅の上限カットはありません。
+
+HR/LR全chは `output/qtc_unselected/001172/diagnostics/{hr,lr}/rate_qtc/`。各chの `<board>_qtc_ch<N>_detail.png/pdf` と `_log` 版、全ch一覧、`<board>_qtc.root`、個々のQTCと元entry/hitを記録した `qtc_values.tsv`、件数表 `qtc_summary.tsv` を保存します。
+
+追加 `src/analysis/diagnostics/PlotQtcPmts.C` は上記HR ROOTのHR ch9–14,16–18（TOF8 PMT＋MCP）をコピーして表示します。JSONは読みません。再照合・再選別・再Fillはありません。出力 `output/qtc_unselected/001172/qtc_pmts/` の `qtc_pmts_all.pdf/png` と `_log` 版が9ch一覧、`qtc_hr_ch<N>.pdf/png` が個別図、`qtc_pmts.root` が全範囲の元binを保つヒストグラムです。右上にはEntriesと全分布のStdDevを表示します。
+
+同出力の `AuditUnselectedQtc.C` / `audit.log` / `audit_counts.tsv` は、未選別AMANEQのbranchから独立に正TOTを抽出し、全64chとQTC用9chのEntries・全bin（flow含む）・0 TOT件数を確認した記録です。HR ch9/10/11/12/13/14/16/17/18のQTC件数は184832 / 182882 / 208938 / 210897 / 205624 / 207372 / 220381 / 221830 / 96242です。
+
+### 相手側QTCの100 ns切り分けを全10検出器組に出力
+
+```bash
+bash scripts/run_qtc_tof_slices.sh 1172 100 all
+# 1組だけを指定する例（第3引数を省略すると従来の40mm/MCP）
+bash scripts/run_qtc_tof_slices.sh 1172 100 tof_1st_40mm__tof_1st_50mm
+```
+
+`scripts/run_qtc_tof_slices.sh` の第3引数 `all` は、TOF4台＋MCP-PMTの全10組を選びます。全入力ROOTがあることを最初に確認してから、同じ `src/analysis/diagnostics/PlotQtcTofSlices.C` を順番に呼びます。**JSONは参照しません**。入力はrun出力の既存 `tof_qtc_sums/qtc_qtc/<pair>__qtc_qtc.root`。現在の物理イベント選別、固定QTC倍率、offset補正後TOFを保持し、各組で両側の正QTCが測定できるイベントのみを共通母集団として使います。相手側QTCの `100*k <= QTC < 100*(k+1)` nsによる切り分けを両方向に出力します。新たなMIP・TOFカットやfitはありません。
+
+全出力は `output/mcp_isolation_1us/001172/qtc_mip_scan/other_qtc_100ns/<pair>/`。各組で前述のPNG/PDF、ROOT、`summary.tsv` を保存します。親フォルダの `all_pairs_full.pdf` / `all_pairs_zoom.pdf` とそれぞれの `_logz.pdf` は、10組×両方向の一覧PDFを順にまとめたものです。`pairs_summary.tsv` に共通イベント数・各方向の区間数・各方向のPDFパスを記録します。全範囲版はTOF表示±10 ns、拡大版は±2 nsで、表示外もヒストグラムと件数に含みます。
+
+親フォルダの `AuditAllQtcSlices.C` / `audit_all.log` / `audit_counts_all.tsv` は元ペアROOTから全10組を独立に照合した記録です。各元event entryが各方向に1回ずつ現れ、QTC・TOF・event_numberが一致し、100 ns区間に重複や欠落がなく、全ヒストグラムの各bin（flowを含む）が元イベントから計算した件数と一致することを確認します。
+
+### 検出器QTC–QTCの通常色スケール版
+
+`./artbl RUN --from-events --analysis tof_qtc_sums` の `tof_qtc_sums/qtc_qtc/` は、全10組について従来の対数PNG/PDFに加えて `<pair>__qtc_qtc_linear.png/pdf` を保存します。従来の接尾辞なしファイルは対数表示のままです。通常版は `SetLogz(false)`・色の最小値0、対数版は `SetLogz(true)`・最小値0.5で、同じヒストグラムを表示します。
+
+変更箇所は `src/analysis/common/EventQtcCorrelations.h` → 新しい共通描画関数 `QtcCorrelationPlots.h::saveEventQtcCorrelationPlots()`。新規解析のROOTには両方のcanvasも保存します。解析条件は既定の `config/framework.json` と `config/analysis.json` → `detector_correlations`（QTC倍率・binなど）を参照し、色スケールのためのJSON設定は不要です。イベント採用・QTC加算・binの内容は共通です。
+
+既存出力を再解析せず再描画する場合は次を実行します。この経路はJSONを参照せず、指定フォルダ内の `*__qtc_qtc.root` の `qtc_qtc` ヒストグラムを読み、入力ROOTを書き換えません。
+
+```bash
+env LD_LIBRARY_PATH=/sw/packages/root/6.32.04/lib \
+  /sw/packages/root/6.32.04/bin/root -l -b -q \
+  'src/analysis/diagnostics/PlotSavedQtcCorrelations.C("output/001172/tof_qtc_sums/qtc_qtc")'
+```
+
+run1172の `output/001172/tof_qtc_sums/qtc_qtc/` は全10組を再描画済みです。通常PNG/PDFの生成、従来の対数版の保持、入力10 ROOTファイルのSHA256が変わらないことを確認しています。
+
+### Jet：未選別record内の全X hit × 全Y hitのXY分布（run1172）
+
+```bash
+./build/plot_jet_xy_centered config/drift_chambers.json \
+  output/jet_all_records/001172/diagnostics/jet_tdc_peaks/jet_tdc_peaks.root \
+  output/jet_all_records/001172/diagnostics/jet_xy_all_hit_combinations
+```
+
+X ch25とY ch13を固定し、**同じrecord内の全leading hitを直積**にします。XがNx本・YがNy本あれば、そのrecordからNx×Ny組をFillします。最大TDCを1つだけ選ぶ `jet_first_hit_centered` とは別の出力です。上流・下流は独立に処理し、MCP/fingerとのコインシデンス、物理イベント選別、stamp照合、overflowカットはありません。X/Y片方が欠損したrecordはXYにFillしませんが、全recordのauditに残します。
+
+実装は既存 `src/analysis/diagnostics/PlotJetXYCentered.cc`。今回、入力ROOTの `selection_mode=all_records` を出力ROOT・凡例・件数表へ引き継ぐようにしました。従来の `matched_physics_events` と、modeメタデータがない旧選別済み入力にも対応します。入力内部の `rayrawN_selected_records` というtree名は旧来の名前ですが、この経路では全recordを含み、`event_number=-1` は物理イベントとの対応がないことを表します。
+
+参照JSONは `config/drift_chambers.json` の `tdc`（0.625 ns/count）、`planes`（ch25/13・各面のドリフト速度）、`peak_centered_xy_plot`（bin幅64 count、coordinate_sign=-1、表示範囲）です。原点は入力の各面の**全leading hitのTDC分布の最大bin中心**。位置は `dt=(peak_count-TDC_count)*0.625 ns`、`x=vx*dt_x` / `y=vy*dt_y` で、mmは暫定位置です。最大TDCヒット分布のピークを使った従来の `jet_first_hit_centered` とは原点の定義も異なります。`analysis.json` / `framework.json` は参照しません。
+
+出力 `jet_xy_all_hit_combinations/` の `jet_xy_centered_mm.pdf/png` は左右に上流・下流を並べた通常表示、`_logz` は対数表示です。ns版・上流/下流個別図・全binの `jet_xy_centered.root`・`summary.tsv` も保存します。mm表示は±80 mm、ns表示は±2000 nsですが、表示範囲外も全ヒストグラムとEntriesに含みます。凡例のEventsはX/Yが両方あるrecord数、Entriesは全hit組合せ数です。
+
+run1172では、上流249155 record中239633 recordから4572752組、下流249153 record中178098 recordから25897038組でした。`AuditJetAllHitXY.C` / `audit.log` / `audit_counts.tsv` が元のRAYRAW1/2を独立に再読込し、全recordの元entry・X/Y hit数・Nx×Ny・overflow・原点ピーク・ns/mm全binを照合します。選別済み入力の既存 `jet_xy_centered_integration` も通過しています。
+
+### 現在の1 µs IsolationイベントでのJet内部TDC分布（run1172）
+
+```bash
+./build/build_events 1172 --decoded-dir output/decoded \
+  --output-dir output/mcp_isolation_1us_jet \
+  --mcppmt-veto-ns 1000 --mcppmt-veto-policy reject_all \
+  --finger-hit-policy single --coincidence-window-ns 10 \
+  --jet-config config/drift_chambers.json
+./build/plot_jet_tdc_peaks config/drift_chambers.json \
+  output/mcp_isolation_1us_jet/001172/events/physics/events.root \
+  output/mcp_isolation_1us_jet/001172/diagnostics/jet_tdc_peaks
+```
+
+既存 `build_events` / `PlotJetTdcPeaks.cc` を実行します。元の `output/mcp_isolation_1us/001172/events/physics/events.root` にはJet照合がないため、専用の別出力へ同条件でビルドします。MCP中心・前後1 µs内に別MCP leadingがあれば両方除外、offset補正後±10 ns内のLR ch0/ch1を各1 hit要求、ヒット再利用なしです。Jetは `config/drift_chambers.json` の `timestamp_match` に従い、MCPからoffset補正後±2000 ns内の最近傍未使用recordを各streamで照合します。Jet欠損は物理イベントを除外しません。このstandaloneビルドはCLIの物理条件を使い、`framework.json` / `analysis.json` は読みません。
+
+ヒストグラムは同JSONの `tdc`・`planes`・`internal_tdc_plot` を参照し、上流/下流のch25(X)・ch13(Y)の**全leading hit**をFillします。横軸名は既存どおり `Elapsed record timestamp` ですが、値は内部common-stop TDCのencoded count（ns版は0.625倍）であり、run開始からのrecord stamp経過時間ではありません。bin幅16 count＝10 ns、表示0–11000 ns、overflow・複数hitを保持し、表示外もROOTとEntriesに残します。
+
+`output/mcp_isolation_1us_jet/001172/diagnostics/jet_tdc_peaks/` の `jet_tdc_peaks_ns.pdf/png`、`_logy` 版が4面一覧です。上段が上流、下段が下流、左X・右Y。count版と各面の個別図、`jet_tdc_peaks.root` / `peaks.tsv` も保存します。
+
+物理イベント19315件が元イベントと全件同じで、LR/HR hit・QTC・ADCサンプルも同一であることを確認しました。Jet照合は上流・下流とも19297 record。全leading hit件数は上流X149649、Y42818、下流X189186、Y256985です。`AuditCurrentJetPeaks.C` / `audit.log` / `audit_counts.tsv` がJet recordの非再利用・補正後時刻差・raw stamp・全hitと全count/ns binを元データと照合します。run出力の `validation.json` に再実行コマンドと確認内容を保存します。
+
+
+### event ROOT：LR ch0〜47とDC内部TDC
+
+`src/eventbuild/BuildEvents.cc` は既存LR配列を長さ48へ拡張し、`lr_has_hit[48]` を追加します。配列添字がそのままch番号です。
+
+| ブランチ | 内容 |
+| --- | --- |
+| `lr_has_hit[48]` | 保存するleadingヒットの有無 |
+| `lr_timestamp_ticks[48]` | 補正前の整数時刻（1 tick = 1/1024 ns） |
+| `lr_entry[48]`, `lr_hit_index[48]` | 元AMANEQ ROOT内のentryとヒット添字 |
+| `lr_raw_dt_ns[48]` | 生LR時刻 − MCP時刻。旧spanモードのch2のみイベント時刻基準 |
+| `lr_dt_ns[48]` | オフセット補正後の差。ch2/L0は無補正 |
+
+LR0/1のトリガー選別、LR2のL0照合は従来どおりです。**LR3〜47はイベントの採否には使いません**。各chについて全decoded MCP leadingの前後 `--hr-calibration-window-ns`（既定1000 ns）内の最近傍LRを取り、平均(MCP−LR)を加算オフセットとします。校正には同一ヒットの再利用を許します。補正後 `--lr-sync-window-ns`（省略時は `--hr-sync-window-ns` と同じ、既定±10 ns）内の最近傍leadingを1個保存し、`mcppmt_unique` では保存ヒットを再利用しません。旧 `coincidence_span` では追加chも再利用を許します。未照合chは `lr_has_hit=false`、時刻・entry=−1、差分=NaN。ヒット自体がない／校正ペアがないchのoffsetもNaNです。`channel_map` と `lr_sync_offsets` は48ch、`build_config` にschema version 2と追加chの照合定義を保存します。
+
+DC内部TDCは新しい `src/eventbuild/JetTdcRecordReader.h` が、既存の `JetRecordMatcher` で選んだRAYRAW1/2のrecordを読み、全ch・複数hit・overflowを保持してコピーします。`jet1_` が上流、`jet2_` が下流です。
+
+| ブランチ（`jet1_` / `jet2_` 共通） | 内容 |
+| --- | --- |
+| `*_event_number`, `*_overflow` | 元recordのイベント番号とoverflowフラグ |
+| `*_tdc_lead_ch`, `*_tdc_lead` | 全leadingのch番号と生TDC count（並び順も保持） |
+| `*_tdc_trail_ch`, `*_tdc_trail` | 全trailingのch番号と生TDC count |
+| `*_tdc_lead_ns`, `*_tdc_trail_ns` | 各count × `tdc.nominal_tick_ns`（現在0.625 ns/count） |
+
+内部TDCのns値はencoded common-stop値で、record stampやMCPとの時間差ではありません。ピーク差し引き・X/Y組合せ・位置再構成は行いません。DC未照合でも物理イベントを保持し、`jet_has_match=false`、DC event_number=−1、DCベクトルは空です。照合済みだが内部hitが空のrecordは `jet_has_match=true` で区別できます。入力ROOTのパスと設定JSON全文、換算係数 `jet_internal_tdc_tick_ns` も保存します。
+
+参照するJSONは `config/drift_chambers.json` の `timestamp_match`（offset補正後±2 µs・record再利用なし）と `tdc.nominal_tick_ns` だけです。このビルドは `framework.json` / `analysis.json` を読みません。MCP/finger/追加LRの窓はCLIで指定します。通常の `./build/build_events RUN` も同じ新形式です。
+
+run1172を現在の1 µs MCP isolation条件で作り直すコマンド：
+
+```bash
+./build/build_events 1172 --decoded-dir output/decoded \
+  --output-dir output/mcp_isolation_1us_jet_extended \
+  --mcppmt-veto-ns 1000 --mcppmt-veto-policy reject_all \
+  --finger-hit-policy single --coincidence-window-ns 10 \
+  --hr-sync-window-ns 10 --jet-config config/drift_chambers.json
+```
+
+出力は `output/mcp_isolation_1us_jet_extended/001172/events/physics/events.root`。物理イベントは19315件、DC照合は両streamとも19297件で、従来の `output/mcp_isolation_1us_jet/001172/` とイベントID・LR0〜2・HR・QTC・ADC・Jet record照合が全件同一です。DC全chのleading/trailing count・ns・record番号・overflowを元ROOTと全件照合済みです。run1172のdecoded AMANEQにはLR ch0/1/2しか入っておらず、ch3〜47は欠損として保存されています。存在するLR47を取り込む処理は合成データの実builder統合テストで確認します。
+
+検証コード・結果は同runの `validation/AuditEventPayload.C` / `audit.log` / `lr_counts.tsv` / `dc_counts.tsv`。CMakeの `event_payload_integration` はLR47、空ch、最近傍補正、DCの全ch/leading/trailing/overflow、TDC端点0と32767、未照合・空recordのリセット、不正入力時の公開中止を実builder経由で確認します。`AnalyzeEfficiency.cc`、`AuditAdcPairEfficiencyScan.cc`、`PlotJetFingerTiming.cc`、`PlotMcppmtLrOffsets.cc` のLR配列長チェックも旧3ch・新48chの両方に対応しています。
+
+
+run1299・1300のLR実データでも検証しています。両runにはLR ch16〜47が入っており、ch3〜15は空です。物理条件は前後1 µsのMCP isolation、補正後±10 nsのfinger各1 hit。DCのoffset・換算係数は既存 `config/drift_chambers.json` のままです。
+
+| run | 物理イベント | DC照合（上流/下流） | LR47生leading数 | LR47保存イベント数（補正後±10 ns） |
+| --- | ---: | ---: | ---: | ---: |
+| 1299 | 16439 | 16439 / 16439 | 151021 | 167 |
+| 1300 | 16914 | 16914 / 16914 | 155829 | 149 |
+
+出力は `output/mcp_isolation_1us_jet_extended/001299/events/physics/events.root` と `001300/events/physics/events.root`。decodeは `output/decoded/001299`・`001300` に保存しています。上のビルドコマンドのrun番号を1299/1300に変更すれば再実行できます。
+
+run1300はAMANEQの24-bit HBFがrun途中で折り返します。以前の生HBFをそのまま使う処理ではDC照合が112件（RAYRAW0は111件）しか得られなかったため、`BuildEvents.cc` は既存共通readerの `HbfEpoch::unwrap` を指定し、boardごとにHBFを連続化してから時刻順の選別・照合を行うようにしました。補正後は物理イベント数16914件のまま、DC・RAYRAW0とも16914件を照合します。`build_config.amaneq_hbf_epoch=unwrap_per_board_24bit` に記録します。LRオフセット診断 `PlotMcppmtLrOffsets.cc` もこのmetadataを読み、同じHBF基準を使います。旧metadataなしROOTは従来基準です。run1172の既存19315イベント・全hit/ADC/Jet照合は同一です。XY再構成はありません。
+
+`tests/EventPayloadIntegration.cc` にHBF折り返し前後の合成AMANEQ・RAYRAWを追加し、LR47・DC・イベントの時刻と照合を実builderで検証します。runごとの `validation/audit.log` / `lr_counts.tsv` / `dc_counts.tsv` が実データの全件確認結果です。親フォルダの `AuditExtendedPayload.C(RUN)` は、全LRの元entry/hit、校正offset、追加LRの最近傍・非再利用・窓、MCP isolation/finger多重度、DCの元stamp/record番号/overflow/leading/trailing/count/nsを独立に照合します。`validation/events_before_hbf_unwrap.root` は折り返し補正前の確認用コピーです。
+
+
+### 追加LRだけの照合窓を±50 nsで比較する
+
+`src/eventbuild/BuildEvents.cc` に `--lr-sync-window-ns N` を追加しました。LR ch3〜47の最近傍照合だけを指定の半幅に変更します。オプション省略時は従来どおりHR照合窓を継承します。LR0/1のfinger窓、LR2/L0、HRの照合窓、MCP isolation、校正offset、DC照合は独立です。`build_config.lr_sync_window_ns` と `lr_supplementary_policy` に実際の窓を記録します。
+
+run1299/1300の比較用コマンド：
+
+```bash
+for run in 1299 1300; do
+  ./build/build_events "$run" --decoded-dir output/decoded \
+    --output-dir output/mcp_isolation_1us_jet_lr50ns \
+    --mcppmt-veto-ns 1000 --mcppmt-veto-policy reject_all \
+    --finger-hit-policy single --coincidence-window-ns 10 \
+    --hr-sync-window-ns 10 --lr-sync-window-ns 50 \
+    --jet-config config/drift_chambers.json
+done
+```
+
+追加LRの窓はCLIで指定し、JSONには新設定を追加しません。DCには従来と同じ `config/drift_chambers.json` を使い、`framework.json` / `analysis.json` は参照しません。
+
+結果は `output/mcp_isolation_1us_jet_lr50ns/001299`・`001300` の `events/physics/events.root`。各runの `validation/lr_window_comparison.tsv` は、分母となる全物理イベント数、全48chの±10/±50 nsの照合件数・百分率・増加件数を記録します。`CompareLrWindows.C(RUN)` が物理イベントの全ID・時刻、全HR/ADC/DC、LR0〜2、校正offset、もともとの追加LR照合ヒットの保持を確認します。`AuditLr50Payload.C(RUN)` はさらにdecoded入力からLR最近傍・±50 ns・非再利用とDC全hitを独立に照合します。
+
+`tests/EventPayloadIntegration.cc` は追加LRの補正後±50 nsの端点を採用し、±51 nsを除外するfixtureを実builderで確認します。同じ時刻差を持つHR ch9は従来の±10 nsで未照合のままであり、finger窓10 ns・HR窓10 ns・追加LR窓50 nsの独立性も保存metadataと合わせて検証します。
+
+±50 ns版でも物理イベント数はrun1299が16439件、run1300が16914件で同一です。ch47の照合率はそれぞれ1.02%→27.48%（4517件）、0.88%→25.97%（4393件）になりました。両runとも比較・元decoded入力の全件照合が通過しています。

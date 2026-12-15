@@ -8,8 +8,8 @@
     "edge": "leading",
     "encoding": "common_stop",
     "count_modulus": 32768,
-    "nominal_tick_ns": 0.8333333333333334,
-    "nominal_tick_source": "Shared RAYRAW-TRG firmware: sys75MHz, 4-bit fine count; deployed bitstream identity unverified"
+    "nominal_tick_ns": 0.625,
+    "nominal_tick_source": "Provisional 0.625 ns/count adopted from reference JC analysis by user request; deployed clock identity unverified"
   },
   "calibration": {
     "origin_reference": "finger_scintillator_center",
@@ -108,6 +108,77 @@
       -80,
       80
     ],
-    "coordinate_convention": "positive for increasing encoded TDC relative to the peak; detector orientation uncalibrated"
+    "coordinate_convention": "positive for decreasing encoded TDC: (peak - TDC) * tick; laboratory orientation uncalibrated",
+    "coordinate_sign": -1
+  },
+  "finger_timing_plot": {
+    "stop_reference": "LR ch2 L0 proxy",
+    "stop_l0_relation_confirmed": false,
+    "stop_minus_l0_fixed_offset_ns": 0,
+    "bin_width_counts": 16,
+    "display_range_ns": [
+      0,
+      11000
+    ],
+    "centered_display_range_ns": [
+      -1200,
+      1200
+    ],
+    "reference_delta_bin_width_ns": 0.5,
+    "assumption": "Common-stop follows recorded LR2/L0 with fixed latency; unmeasured stop/encoding delays remain. No claim of calibrated absolute Jet hit times."
+  },
+  "first_hit_plot": {
+    "origin_mode": "original_all_hit_peak",
+    "tdc_bin_width_counts": 16,
+    "tdc_zoom_range_ns": [
+      0,
+      11000
+    ],
+    "xy_bin_width_counts": 64,
+    "xy_display_range_ns": [
+      -2000,
+      2000
+    ],
+    "xy_display_range_mm": [
+      -80,
+      80
+    ],
+    "selection": "largest encoded leading TDC separately for X and Y in each matched record; no unwrap or extra time cut",
+    "origin": "same maximum-bin centers as original all-hit TDC distributions from input peak ROOT",
+    "coordinate_sign": -1
+  },
+  "channel_survey": {
+    "tdc_bin_width_counts": 16,
+    "correlation_bin_width_counts": 128,
+    "plot_channels_min": 32,
+    "tdc_display_range_ns": [
+      0,
+      11000
+    ],
+    "difference_display_range_ns": [
+      -3000,
+      3000
+    ],
+    "candidate_groups": {
+      "rayraw1": {
+        "x": [
+          21,
+          22,
+          25,
+          26,
+          29,
+          30
+        ],
+        "y": [
+          9,
+          10,
+          13,
+          14,
+          17,
+          18
+        ]
+      }
+    },
+    "candidate_group_note": "Upstream candidates from reference/jc_upstream.py only; not a confirmed wire map. No downstream group is assumed."
   }
 }

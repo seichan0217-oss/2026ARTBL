@@ -49,7 +49,7 @@ std::array<Counts,2> audit(const fs::path& scan,const Position& p,Reference& ref
   TTreeReader reader(eventTree);TTreeReaderValue<Long64_t> time(reader,"timestamp_ticks");TTreeReaderArray<Double_t> dt(reader,"lr_dt_ns");TTreeReaderArray<Long64_t> lrEntry(reader,"lr_entry"),hrEntry(reader,"hr_entry");TTreeReaderArray<UInt_t> lrHit(reader,"lr_hit_index"),hrHit(reader,"hr_hit_index");TTreeReaderArray<Bool_t> hasHr(reader,"hr_has_hit");
   std::array<std::set<std::pair<Long64_t,UInt_t>>,3> identities;Long64_t last=0,count=0;
   while(reader.Next()){
-   require(dt.GetSize()==3&&lrEntry.GetSize()==3&&lrHit.GetSize()==3&&hasHr.GetSize()==19&&hrEntry.GetSize()==19&&hrHit.GetSize()==19,"bad physical-event arrays");
+   require(dt.GetSize()>=3&&lrEntry.GetSize()==dt.GetSize()&&lrHit.GetSize()==dt.GetSize()&&hasHr.GetSize()==19&&hrEntry.GetSize()==19&&hrHit.GetSize()==19,"bad physical-event arrays");
    require(hasHr[8]&&lrEntry[0]>=0&&lrEntry[1]>=0&&std::abs(dt[0])<=10.002&&std::abs(dt[1])<=10.002,"event lacks corrected +/-10ns LR0/LR1/MCP coincidence");
    require(!count||*time-last>100*1024,"MCP veto/ordering violated");last=*time;++count;
    require(identities[0].insert({lrEntry[0],lrHit[0]}).second&&identities[1].insert({lrEntry[1],lrHit[1]}).second&&identities[2].insert({hrEntry[8],hrHit[8]}).second,"physical event reuses an LR or MCP hit");

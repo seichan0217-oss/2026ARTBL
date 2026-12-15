@@ -31,20 +31,25 @@ void write(const TObject& object){if(object.Write()<=0)throw std::runtime_error(
 void analyze(const fs::path& decoded,const fs::path& source,const fs::path& destination,bool plots){
     RootInput input(source,{"event_number","lr_timestamp_ticks","hr_timestamp_ticks"},"events");
     auto* config=input.tree()->GetCurrentFile()->Get<TTree>("build_config");if(!config)input.fail("missing build_config");
-    {TTreeReader reader(config);TTreeReaderValue<std::string> mode(reader,"event_selection"),reference(reader,"event_time_reference"),amaneq(reader,"amaneq_input");
+    HbfEpoch epoch = HbfEpoch::recorded;
+    {TTreeReader reader(config);
+        std::unique_ptr<TTreeReaderValue<std::string>> hbfEpoch;
+        if(config->GetBranch("amaneq_hbf_epoch")) hbfEpoch=std::make_unique<TTreeReaderValue<std::string>>(reader,"amaneq_hbf_epoch");
+        TTreeReaderValue<std::string> mode(reader,"event_selection"),reference(reader,"event_time_reference"),amaneq(reader,"amaneq_input");
         if(!reader.Next()||*mode!="mcppmt_unique"||*reference!="HR ch8")input.fail("diagnostic requires MCP-centered mcppmt_unique saved events");
-        if(!fs::equivalent(*amaneq,decoded))input.fail("decoded input differs from events' amaneq_input");}
+        if(!fs::equivalent(*amaneq,decoded))input.fail("decoded input differs from events' amaneq_input");
+        if(hbfEpoch){if(**hbfEpoch!="unwrap_per_board_24bit")input.fail("unsupported AMANEQ HBF epoch");epoch=HbfEpoch::unwrap;}}
     AmaneqChannelSelection selection;
     selection[lr]=AmaneqBoardChannels{TdcBoard::parse("lr").fem,{0,1}};
     selection[hr]=AmaneqBoardChannels{TdcBoard::parse("hr").fem,{8}};
-    const auto data=readAmaneqChannels(decoded,selection,true);
+    const auto data=readAmaneqChannels(decoded,selection,true,epoch);
     const auto& refs=data.samples[hr].at(8);
     std::array<HrOffset,2> shifts;
     for(unsigned ch=0;ch<2;++ch){shifts[ch]=measureHrOffset(data.samples[lr].at(ch),refs,1000*ticksPerNs);if(!shifts[ch].pairs)throw std::runtime_error("no LR calibration pairs");}
     std::vector<Row> rows;std::array<Stats,2> before,after;Long64_t both=0;
     TTreeReader reader(input.tree());TTreeReaderValue<Long64_t> event(reader,"event_number");TTreeReaderArray<Long64_t> lrTimes(reader,"lr_timestamp_ticks"),hrTimes(reader,"hr_timestamp_ticks");
     while(reader.Next()){
-        if(lrTimes.GetSize()!=3||hrTimes.GetSize()!=19)input.fail("invalid timestamp array lengths");
+        if(lrTimes.GetSize()<3||hrTimes.GetSize()!=19)input.fail("invalid timestamp array lengths");
         Row row{};row.entry=reader.GetCurrentEntry();row.event=*event;
         for(unsigned ch=0;ch<2;++ch){row.raw[ch]=static_cast<double>(lrTimes[ch]-hrTimes[8])/ticksPerNs;row.corrected[ch]=row.raw[ch]+shifts[ch].meanNs;before[ch].add(row.raw[ch]);after[ch].add(row.corrected[ch]);}
         both+=std::abs(row.corrected[0])<=10&&std::abs(row.corrected[1])<=10;rows.push_back(row);

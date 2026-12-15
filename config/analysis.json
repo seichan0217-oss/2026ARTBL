@@ -32,6 +32,9 @@
     "lr_offset_correction": true,
     "lr_calibration_window_ns": 1000
   },
+  "pmt_qtc_qtc": {
+    "arguments": ["--window-ns", 10, "--calibration-window-ns", 1000, "--bin-width", 2]
+  },
   "rate_qtc": {
     "boards": [
       "hr",

@@ -87,23 +87,59 @@ std::vector<McppmtCoincidence> findMcppmtCoincidences(const AmaneqChannelTimes& 
     return coincidences;
 }
 
-std::vector<McppmtCoincidence> findUniqueMcppmtCoincidences(const AmaneqChannelTimes& data, Time window, std::optional<Time> acceptedVeto, std::array<long double, 2> lrShiftNs)
+std::vector<McppmtCoincidence> findUniqueMcppmtCoincidences(const AmaneqChannelTimes& data, Time window, std::optional<Time> veto, std::array<long double, 2> lrShiftNs, McppmtHitPolicy policy, McppmtSelectionSummary* summary)
 {
-    UniqueTimestampSelector first(data.samples[lr].at(0)), second(data.samples[lr].at(1));
+    const auto& firstHits = data.samples[lr].at(0);
+    const auto& secondHits = data.samples[lr].at(1);
+    UniqueTimestampSelector first(firstHits), second(secondHits);
     const auto& references = data.samples[hr].at(8);
+    McppmtSelectionSummary counts;
+    counts.references = references.size();
+    const auto multiplicity = [&](const std::vector<Timestamp>& hits, Time reference, long double shift) {
+        const auto residual = [&](const Timestamp& hit) { return static_cast<long double>(hit.time - reference) + shift; };
+        const auto begin = std::lower_bound(hits.begin(), hits.end(), -static_cast<long double>(window),
+            [&](const Timestamp& hit, long double edge) { return residual(hit) < edge; });
+        const auto end = std::upper_bound(begin, hits.end(), static_cast<long double>(window),
+            [&](long double edge, const Timestamp& hit) { return edge < residual(hit); });
+        return static_cast<std::size_t>(end - begin);
+    };
     std::vector<McppmtCoincidence> coincidences;
     coincidences.reserve(references.size());
     std::optional<Time> lastAccepted;
-    for (const auto& reference : references) {
-        if (acceptedVeto && lastAccepted && reference.time - *lastAccepted <= *acceptedVeto) continue;
+    for (std::size_t i = 0; i < references.size(); ++i) {
+        const auto& reference = references[i];
+        // Inspect both adjacent raw hits before any coincidence decision. This
+        // rejects both members of a close pair and every member of a chain.
+        if (veto && policy.rejectCloseMcppmt &&
+            ((i && reference.time - references[i - 1].time <= *veto) ||
+             (i + 1 < references.size() && references[i + 1].time - reference.time <= *veto))) {
+            ++counts.rejectedCloseMcppmt;
+            continue;
+        }
+        if (veto && !policy.rejectCloseMcppmt && lastAccepted && reference.time - *lastAccepted <= *veto) {
+            ++counts.rejectedAcceptedVeto;
+            continue;
+        }
+        if (policy.requireSingleFingerHit) {
+            const auto n0 = multiplicity(firstHits, reference.time, lrShiftNs[0] * ticksPerNs);
+            const auto n1 = multiplicity(secondHits, reference.time, lrShiftNs[1] * ticksPerNs);
+            counts.multipleFingerHits[0] += n0 > 1;
+            counts.multipleFingerHits[1] += n1 > 1;
+            if (n0 > 1 || n1 > 1) {
+                ++counts.rejectedFingerMultiplicity;
+                continue;
+            }
+        }
         const auto* lr0 = first.closest(reference.time, window, lrShiftNs[0] * ticksPerNs);
         const auto* lr1 = second.closest(reference.time, window, lrShiftNs[1] * ticksPerNs);
-        if (!lr0 || !lr1) continue;
+        if (!lr0 || !lr1) { ++counts.missingFinger; continue; }
         coincidences.push_back({lr0, lr1, &reference, lr0->time + (lr1->time - lr0->time) / 2});
         first.consume(lr0);
         second.consume(lr1);
         lastAccepted = reference.time;
     }
+    counts.accepted = coincidences.size();
+    if (summary) *summary = counts;
     return coincidences;
 }
 

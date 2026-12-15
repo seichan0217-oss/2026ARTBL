@@ -88,7 +88,7 @@ void analyze(const std::filesystem::path& input, const OutputDirectory& destinat
     TTreeReaderArray<UInt_t> adcCh(reader, "adc_ch"), adc(reader, "adc");
     TTreeReaderArray<Double_t> adcTime(reader, "adc_time_l0_ns");
     while (reader.Next()) {
-        if (hr.GetSize() != 19 || lrEntry.GetSize() != 3
+        if (hr.GetSize() != 19 || lrEntry.GetSize() < 3
             || adc.GetSize() != adcCh.GetSize() || adc.GetSize() != adcTime.GetSize()) {
             source.fail("inconsistent physical event arrays");
         }

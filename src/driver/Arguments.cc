@@ -16,6 +16,7 @@ namespace artbl::cli {
         auto argv=supplied;
         const auto hist=artbl::plot::extractHistogramOptions(argv);
         Args a;
+        std::optional<std::string> timeSource, baselineSource, peakSource;
         if(hist.xRange)a.histogramOverrides["x_range"]={hist.xRange->min,hist.xRange->max};
         if(hist.yRange)a.histogramOverrides["y_range"]={hist.yRange->min,hist.yRange->max};
         if(hist.binWidth)a.histogramOverrides["bin_width"]=*hist.binWidth;
@@ -53,7 +54,7 @@ namespace artbl::cli {
             else if(name=="--analysis")a.analysis=value();
             else if(name=="--adc-sum-points")a.adcSumPoints=count(value());
             else if(name=="--adc-time-axis") { a.adcTimeAxis=value(); a.adcTimeAxisExplicit=true; }
-            else if(name=="--adc-time-source")a.adcTimeSource=value();
+            else if(name=="--adc-time-source")timeSource=value();
             else if(name=="--adc-time-bin-width")a.adcTimeBinWidth=real(value());
             else if(name=="--adc-time-channels")a.adcTimeChannels=value();
             else if(name=="--qtc-fit-model")a.qtcModel=value();
@@ -65,8 +66,8 @@ namespace artbl::cli {
                 range.push_back(argv[++i]);
                 a.qtcRanges.push_back(range);
             }
-            else if(name=="--adc-baseline-source")a.adcBaselineSource=value();
-            else if(name=="--adc-peak-source")a.adcPeakSource=value();
+            else if(name=="--adc-baseline-source")baselineSource=value();
+            else if(name=="--adc-peak-source")peakSource=value();
             else if(name=="--adc-peak-model")a.adcModel=value();
             else if(name=="--adc-peak-fixed-gain")a.fixedGain=real(value());
             else if(name=="--pedestal-time-slices")a.pedestalOverrides["time_slices"]=count(value());
@@ -85,22 +86,27 @@ namespace artbl::cli {
         ensure(a.decoded.empty()||a.raw.empty(),"--decoded-dir and --raw-dir cannot be used together");
         ensure(!a.fromEvents||a.raw.empty(),"--from-events cannot be used with --raw-dir");
         ensure(!a.dryRun||a.fromEvents||!a.decoded.empty()||(selectAnalyses(a.analysis)==Words{"adc_baseline_gaussian"}||selectAnalyses(a.analysis)==Words{"adc_pedestal_subtract"}||selectAnalyses(a.analysis)==Words{"adc_pedestal_template"}||selectAnalyses(a.analysis)==Words{"adc_baseline_pair_sums"}||selectAnalyses(a.analysis)==Words{"adc_threshold_efficiency"}),"--dry-run needs --decoded-dir, --from-events, or a saved baseline Gaussian/subtraction analysis");
+        const std::string source=a.fromEvents?"physics":"rayraw";
+        const auto checkSource=[&](const std::optional<std::string>& supplied,const std::string& option,const Words& analyses) {
+            if(!supplied)return;
+            ensure(*supplied==source,option+" conflicts with input mode: "+(a.fromEvents?"--from-events selects physics; remove the rayraw override or omit --from-events":"without --from-events input is rayraw; add --from-events for physics"));
+            const auto selected=selectAnalyses(a.analysis);
+            ensure(std::any_of(analyses.begin(),analyses.end(),[&](const auto& name){return has(selected,name);}),option+" is not used by the selected analysis");
+        };
+        checkSource(timeSource,"--adc-time-source",{"adc_time"});
+        checkSource(baselineSource,"--adc-baseline-source",{"adc_baseline","adc_baseline_gaussian"});
+        checkSource(peakSource,"--adc-peak-source",{"adc_signed_peaks"});
+        a.adcTimeSource=a.adcBaselineSource=a.adcPeakSource=source;
         ensure(has({"l0","sample","run","index"},a.adcTimeAxis),"--adc-time-axis must be l0, sample, run or index");
-        ensure(has({"physics","rayraw"},a.adcTimeSource),"--adc-time-source must be physics or rayraw");
-        if(a.adcTimeSource=="rayraw") {
-            ensure(has(selectAnalyses(a.analysis),"adc_time"),"--adc-time-source rayraw requires --analysis adc_time");
+        if(!a.fromEvents&&has(selectAnalyses(a.analysis),"adc_time")) {
             if(!a.adcTimeAxisExplicit)a.adcTimeAxis="sample";
-            ensure(a.adcTimeAxis=="sample"||a.adcTimeAxis=="index","RAYRAW input supports --adc-time-axis sample or index; L0 requires AMANEQ physics events");
+            ensure(a.adcTimeAxis=="sample"||a.adcTimeAxis=="index","Unselected RAYRAW input supports --adc-time-axis sample or index; use --from-events for L0 or run-relative event time");
         }
-        ensure(has({"physics","rayraw"},a.adcPeakSource),"--adc-peak-source must be physics or rayraw");
-        ensure(a.adcPeakSource!="physics"||has(selectAnalyses(a.analysis),"adc_signed_peaks"),"--adc-peak-source physics requires --analysis adc_signed_peaks");
-        ensure(has({"physics","rayraw"},a.adcBaselineSource),"--adc-baseline-source must be physics or rayraw");
-        ensure(a.adcBaselineSource!="rayraw"||(has(selectAnalyses(a.analysis),"adc_baseline")||has(selectAnalyses(a.analysis),"adc_baseline_gaussian")),"--adc-baseline-source rayraw requires adc_baseline or adc_baseline_gaussian");
         ensure(a.qtcModel=="landau"||a.qtcModel=="poisson_landau","Invalid --qtc-fit-model");
         return a;
     }
     void applyOverrides(Args& a) {
-        const auto selected=selectAnalyses(a.analysis);
+        const auto selected=analysesForMode(a.analysis,a.fromEvents);
         if(a.adcSumPoints) {
             ensure(*a.adcSumPoints>=1&&*a.adcSumPoints<=255&&*a.adcSumPoints%2==1,"--adc-sum-points must be odd in 1..255");
             ensure(has(selected,"adc_peak_sums"),"--adc-sum-points requires --analysis adc_peak_sums");

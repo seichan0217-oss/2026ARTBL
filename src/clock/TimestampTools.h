@@ -80,11 +80,24 @@ const Timestamp* closestTimestamp(const std::vector<Timestamp>& sortedHits, Time
 // Pointers in the result refer to the input channel samples.
 std::vector<McppmtCoincidence> findMcppmtCoincidences(const AmaneqChannelTimes& data, Time window,
                                                        std::optional<Time> acceptedVeto = std::nullopt);
-// Optional veto rejects HR ch8 within [last accepted, last accepted + acceptedVeto].
-// HR ch8 in time order; require an unused LR0 and LR1 within +/- window each.
-// lrShiftNs is added to each raw LR timestamp before nearest-hit selection and windowing.
+// Reject-close uses ALL decoded MCP hits, including candidates that fail LR
+// coincidence. Single-finger counts ALL hits before consumption, after applying
+// the LR offset, inside the inclusive MCP-centered +/-window.
+struct McppmtHitPolicy {
+    bool rejectCloseMcppmt = true;
+    bool requireSingleFingerHit = true;
+};
+struct McppmtSelectionSummary {
+    std::size_t references = 0, rejectedCloseMcppmt = 0, rejectedAcceptedVeto = 0;
+    std::size_t rejectedFingerMultiplicity = 0, missingFinger = 0, accepted = 0;
+    std::array<std::size_t, 2> multipleFingerHits{};
+};
+// Legacy control: McppmtHitPolicy{false,false} retains the first accepted MCP
+// and chooses the nearest unused LR hit. Null veto disables MCP isolation only.
 std::vector<McppmtCoincidence> findUniqueMcppmtCoincidences(const AmaneqChannelTimes& data, Time window,
-    std::optional<Time> acceptedVeto = std::nullopt, std::array<long double, 2> lrShiftNs = {});
+    std::optional<Time> veto = std::nullopt, std::array<long double, 2> lrShiftNs = {},
+    McppmtHitPolicy policy = {}, McppmtSelectionSummary* summary = nullptr);
+
 HrOffset measureHrOffset(const std::vector<Timestamp>& hits, const std::vector<Timestamp>& references, Time window);
 const Timestamp* closestCorrectedHit(const std::vector<Timestamp>& hits, Time reference, long double shift, Time window);
 

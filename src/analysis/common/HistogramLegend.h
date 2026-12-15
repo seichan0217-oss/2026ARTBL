@@ -42,6 +42,12 @@ inline void setHistogramFitSummary(TH1& histogram,const std::string& summary){
     if(auto* item=dynamic_cast<TNamed*>(histogram.GetListOfFunctions()->FindObject("artbl_fit_summary")))item->SetTitle(summary.c_str());
     else histogram.GetListOfFunctions()->Add(new TNamed("artbl_fit_summary",summary.c_str()));
 }
+// Optional complete row order for diagnostics with a specified summary layout.
+// Histograms without this metadata retain the shared automatic statistics rows.
+inline void setHistogramSummaryRows(TH1& histogram,const std::string& rows){
+    if(auto* item=dynamic_cast<TNamed*>(histogram.GetListOfFunctions()->FindObject("artbl_summary_rows")))item->SetTitle(rows.c_str());
+    else histogram.GetListOfFunctions()->Add(new TNamed("artbl_summary_rows",rows.c_str()));
+}
 inline std::string number(double value) {
     if(!std::isfinite(value))return "n/a";
     std::ostringstream text;text<<std::setprecision(4)<<value;return text.str();
@@ -163,6 +169,10 @@ inline void formatHistogramLegends(TVirtualPad& pad) {
     const auto text=[&](const std::string& value){rows.push_back({nullptr,value,""});};
     for(auto* histogram:histograms){
         if(histograms.size()>1){auto label=labels.count(histogram)?labels.at(histogram):histogram->GetName();if(label.size()>42)label=label.substr(0,39)+"...";rows.push_back({histogram,label,"l"});}
+        if(auto* summary=dynamic_cast<TNamed*>(histogram->GetListOfFunctions()->FindObject("artbl_summary_rows"))){
+            std::istringstream lines(summary->GetTitle());std::string line;while(std::getline(lines,line))if(!line.empty())text(line);
+            continue;
+        }
         if(auto* events=dynamic_cast<TParameter<Long64_t>*>(histogram->GetListOfFunctions()->FindObject("artbl_event_count")))text("Events = "+std::to_string(events->GetVal()));
         std::ostringstream entries;entries<<std::setprecision(12)<<histogram->GetEntries();text("Entries = "+entries.str());
         if(histogram->GetListOfFunctions()->FindObject("artbl_signed_bin_difference"))text("StdDev = n/a (signed)");

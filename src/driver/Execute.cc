@@ -17,10 +17,12 @@ namespace artbl::cli {
     void execute(const Args& a,const Json& c,const fs::path& project,const fs::path& output) {
         const auto log=a.dryRun?fs::path():logDirectory(output);
         const auto rid=runId(*a.run);
+        std::cout<<"Input: "<<(a.fromEvents?"physical events":"unselected decoded data")<<std::endl;
         std::cout<<"Run "<<rid<<"; logs: "<<(log.empty()?"None":log.string())<<std::endl;
         if(!log.empty()) {
             writeJson(log/"configuration.json",c);
             writeJson(log/"analysis_configuration.json",a.analysisSettings);
+            writeJson(log/"analysis_input.json",{{"mode",a.fromEvents?"physics":"rayraw"},{"from_events",a.fromEvents},{"analyses",analysesForMode(a.analysis,a.fromEvents)}});
         }
         Json records=Json::array();
         std::set<std::string> labels;
@@ -48,13 +50,14 @@ namespace artbl::cli {
         const auto& efficiency=c["efficiency"];
         const auto& settings=a.analysisSettings;
         const auto physicsOutput=output/"events/physics";
-        auto selected=selectAnalyses(a.analysis);
+        auto selected=analysesForMode(a.analysis,a.fromEvents);
         const bool physicalSigned=has(selected,"adc_signed_peaks")&&a.adcPeakSource=="physics";
+        const bool physicalPmt=has(selected,"pmt_qtc_qtc")&&a.fromEvents;
         Words diagnostics;
-        for(const auto& name:selected)if(has(diagnosticAnalyses(),name)&&!(name=="adc_signed_peaks"&&physicalSigned))diagnostics.push_back(name);
+        for(const auto& name:selected)if(has(diagnosticAnalyses(),name)&&!(name=="adc_signed_peaks"&&physicalSigned)&&!(name=="pmt_qtc_qtc"&&physicalPmt))diagnostics.push_back(name);
         const bool rayrawAdc=has(selected,"adc_time")&&a.adcTimeSource=="rayraw";
         const bool rayrawBaseline=has(selected,"adc_baseline")&&a.adcBaselineSource=="rayraw";
-        const bool needsEvents=physicalSigned||std::any_of(selected.begin(),selected.end(),[&](const auto& name) {
+        const bool needsEvents=physicalSigned||physicalPmt||std::any_of(selected.begin(),selected.end(),[&](const auto& name) {
             return has(coreAnalyses(),name)&&name!="adc_baseline_gaussian"&&name!="adc_pedestal_subtract"&&name!="adc_pedestal_template"&&name!="adc_baseline_pair_sums"&&name!="adc_threshold_efficiency"&&!(name=="adc_time"&&rayrawAdc)&&!(name=="adc_baseline"&&rayrawBaseline);
         });
         fs::path amaneq,rayraw;
@@ -224,19 +227,7 @@ namespace artbl::cli {
             }
             readInputs(directory);
             if(!a.dryRun)writeJson(output/"inputs.json",{{"decoded_directory",directory.string()}});
-            if(needsEvents){
-            Words buildArgs{amaneq.string(),rayraw.string(),physicsOutput.string(),"--event-selection",text(physics.value("event_selection",Json("mcppmt_unique"))),
-            "--coincidence-window-ns",text(physics["coincidence_ns"]),"--mcppmt-veto-ns",text(physics["mcppmt_veto_ns"]),"--hr-sync-window-ns",text(physics["hr_sync_ns"]),
-            "--hr-calibration-window-ns",text(physics["hr_calibration_ns"]),"--rayraw-window-ns",text(physics["rayraw_lookback_ns"]),"--adc-sample-rate-mhz",text(physics["adc_sample_rate_mhz"]),"--adc-timestamp-offset-ns",text(physics["adc_timestamp_offset_ns"]),"--l0-window-ns",text(physics["l0_match_window_ns"])};
-            if(physics.contains("jet_matching_config")) {
-                const fs::path configured=string(physics["jet_matching_config"]);
-                const auto jetConfig=configured.is_absolute()?configured:project/configured;
-                const auto jet1=directory/("rayraw1_run"+rid+".tree.root"),jet2=directory/("rayraw2_run"+rid+".tree.root");
-                requireFile(jetConfig);requireFile(jet1);requireFile(jet2);
-                append(buildArgs,{"--jet-config",jetConfig.string(),"--jet1-root",jet1.string(),"--jet2-root",jet2.string()});
-            }
-            add("build_events",std::move(buildArgs));
-            }
+            ensure(!needsEvents,"Internal routing error: unselected mode must not build physics events");
         }
         if((!diagnostics.empty()||rayrawAdc||rayrawBaseline)&&rayraw.empty()) {
             fs::path directory;
@@ -249,7 +240,7 @@ namespace artbl::cli {
             readInputs(directory);
         }
         const auto events=physicsOutput/"events.root";
-        if(needsEvents&&(a.fromEvents||!a.dryRun))requireFile(events);
+        if(needsEvents)ensure(fs::is_regular_file(events),"Saved physical events not found: "+events.string()+". Build them explicitly with ./build/build_events RUN (using the same --output-dir), then rerun with --from-events; no automatic event building or raw fallback is performed.");
         const auto plan=diagnostics.empty()?std::vector<Job>{}:diagnosticPlan(diagnostics,settings,rid,amaneq,rayraw,streams,output);
         for(const auto& job:plan)requireFile(project/"build"/job.binary);
         if(has(selected,"tof")) {
@@ -304,14 +295,30 @@ namespace artbl::cli {
                 add("analyze_qtc_pair_sums",{events.string(),calibration.string(),(output/"qtc_pair_sums").string(),"--bin-width",text(a.qtcBinWidth)});
             }
         }
+        if(physicalPmt){
+            Words options;const auto arguments=words(settings["pmt_qtc_qtc"].value("arguments",Json::array()));bool cut=false;
+            for(std::size_t i=0;i<arguments.size();++i){
+                const auto& flag=arguments[i];if(flag=="--no-plots"){options.push_back(flag);continue;}
+                ensure(i+1<arguments.size(),"pmt_qtc_qtc: missing value for "+flag);
+                const auto value=arguments[++i];
+                if(flag=="--window-ns"||flag=="--calibration-window-ns")continue; // Saved events need no additional matching.
+                ensure(has({"--bin-width","--mip-fit-root","--max-mip"},flag),"Unsupported pmt_qtc_qtc option for physics input: "+flag);
+                append(options,{flag,value});if(flag=="--max-mip")cut=true;
+            }
+            Words values{events.string(),(output/(cut?"pmt_qtc_qtc_mip_cut":"pmt_qtc_qtc")).string(),"--pmt-qtc-only"};append(values,options);
+            requireFile(project/"build/analyze_event_qtc_tof");add("analyze_event_qtc_tof",values,"pmt_qtc_qtc_physics");
+        }
         if(has(selected,"tof_qtc_sums")) {
             const auto& extra=settings["detector_correlations"];
             auto scales=extra.value("qtc_scales",Json());
             if(scales.is_null())scales=settings["qtc_pair_sums"].value("fixed_scales",Json());
             ensure(!scales.is_null(),"tof_qtc_sums needs detector_correlations.qtc_scales");
             requireFile(string(scales));
-            Words values{events.string(),(output/"tof_qtc_sums").string(),"--qtc-scales",string(scales)};
+            const auto& mip=extra["mip_selection"];const bool cut=mip["policy"]!="none";
+            const auto directory=cut?"tof_qtc_sums_"+string(mip["policy"])+(mip["policy"]=="reject_both_high"?"_"+string(mip["basis"]):"")+"_mip"+text(mip["threshold"]):"tof_qtc_sums";
+            Words values{events.string(),(output/directory).string(),"--qtc-scales",string(scales)};
             append(values,detectorPanelOptions(extra));
+            if(cut){requireFile(string(mip["fit_root"]));append(values,{"--mip-fit-root",string(mip["fit_root"]),"--max-mip",text(mip["threshold"]),"--detector-mip-policy",string(mip["policy"]),"--detector-mip-basis",string(mip["basis"])});}
             add("analyze_event_qtc_tof",values);
         }
         if(has(selected,"adc_time")) {

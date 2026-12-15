@@ -6,7 +6,7 @@ namespace artbl::cli {
         return names;
     }
     const Words& diagnosticAnalyses() {
-        static const Words names{"timestamps","compare","channel_diff","rate_qtc","timestamp_diff","rayraw_pulse_height","pedestal","waveforms","matched_waveforms","lr_lookback","interhit_time","tof_qtc","tof_adc","adc_qtc","legacy_efficiency","pedestal_sum","adc_signed_peaks","adc_pair_sums"};
+        static const Words names{"timestamps","compare","channel_diff","rate_qtc","pmt_qtc_qtc","timestamp_diff","rayraw_pulse_height","pedestal","waveforms","matched_waveforms","lr_lookback","interhit_time","tof_qtc","tof_adc","adc_qtc","legacy_efficiency","pedestal_sum","adc_signed_peaks","adc_pair_sums"};
         return names;
     }
     Words selectAnalyses(const std::string& selection) {
@@ -30,6 +30,31 @@ namespace artbl::cli {
         ensure(!selection.empty()&&selection.back()!=',',"Invalid empty analysis name");
         Words result;
         for(const auto& item:all)if(has(requested,item))result.push_back(item);
+        return result;
+    }
+    Words analysesForMode(const std::string& selection, bool fromEvents) {
+        // A supported mode never silently reads the other population. Histograms
+        // that require selected events are also physical analyses, even if they
+        // do not open events.root directly.
+        const Words dual{"adc_time","adc_baseline","adc_baseline_gaussian","adc_signed_peaks","pmt_qtc_qtc"};
+        const auto supports=[&](const std::string& name) {
+            return has(dual,name)||has(fromEvents?coreAnalyses():diagnosticAnalyses(),name);
+        };
+        const auto ordered=selectAnalyses(selection);
+        Words requested;
+        std::istringstream input(selection);
+        std::string token;
+        while(std::getline(input,token,',')) {
+            for(const auto& name:selectAnalyses(token)) {
+                if(token=="all"&&!supports(name))continue;
+                ensure(supports(name),fromEvents
+                    ? "Analysis '"+name+"' does not support physical-event input; omit --from-events for unselected decoded data. No analysis was started."
+                    : "Analysis '"+name+"' requires physical events (or saved physical-event histograms); add --from-events. Without --from-events no event selection or event building is performed. Build events explicitly with ./build/build_events RUN if needed.");
+                requested.push_back(name);
+            }
+        }
+        Words result;
+        for(const auto& name:ordered)if(has(requested,name))result.push_back(name);
         return result;
     }
     Json validatePedestal(Json section) {
@@ -99,6 +124,13 @@ namespace artbl::cli {
         ensure(extra["enabled"].is_boolean(),"detector_correlations.enabled must be boolean");
         resolveOptional(extra,"qtc_scales",parent);
         ensure(!extra["enabled"].get<bool>()||!extra["qtc_scales"].is_null(),"detector_correlations needs qtc_scales when enabled");
+        if(!extra.contains("mip_selection"))extra["mip_selection"]=Json::object();
+        auto& mip=extra["mip_selection"];defaults(mip,{{"policy","none"},{"basis","sum"},{"threshold",nullptr},{"fit_root",nullptr}});
+        ensure(mip["policy"].is_string()&&has({"none","each_end_below","reject_both_high"},string(mip["policy"])),"Invalid detector_correlations.mip_selection.policy");
+        ensure(mip["basis"].is_string()&&has({"sum","both_ends"},string(mip["basis"])),"Invalid detector_correlations.mip_selection.basis");
+        resolveOptional(mip,"fit_root",parent);
+        if(mip["policy"]!="none")ensure(finite(mip["threshold"])&&mip["threshold"].get<double>()>0&&!mip["fit_root"].is_null(),"MIP selection needs a positive threshold and fit_root");
+        else ensure(mip["threshold"].is_null()&&mip["fit_root"].is_null(),"MIP threshold/fit_root require an explicit enabled policy");
         if(!c.contains("adc_baseline"))c["adc_baseline"]=Json::object();
         auto& baseline=c["adc_baseline"];
         defaults(baseline,{{"points",5}});
@@ -222,6 +254,7 @@ namespace artbl::cli {
             ensure(requested.is_array()&&!requested.empty(),"rayraw_streams must be all, physics, or a list of rayrawN");
             for(const auto& stream:requested)ensure(stream.is_string()&&std::regex_match(string(stream),streamPattern),"Invalid rayraw_streams entry");
         }
+        if(!c.contains("pmt_qtc_qtc"))c["pmt_qtc_qtc"]={{"arguments",Json::array({"--window-ns",10,"--calibration-window-ns",1000,"--bin-width",2})}};
         for(const auto& name:diagnosticAnalyses()) {
             auto& section=c.at(name);
             ensure(section.is_object(),name+" must be an object");

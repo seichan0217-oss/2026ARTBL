@@ -33,11 +33,41 @@ int main(int argc, char** argv) {
         config["adc_pair_sums"]["fixed_scales"] = nullptr;
         config["adc_signed_peaks"]["pedestal_roots"] = Json::object();
         const auto validate = [&](const Json& value) { const auto path = tmp.path / "analysis.json"; writeJson(path, value); return loadAnalysis(path); };
+        {auto invalid=config;invalid["detector_correlations"]["mip_selection"]={{"policy","reject_both_high"},{"basis","both_ends"},{"threshold",1.6},{"fit_root",nullptr}};rejects([&]{validate(invalid);},"MIP selection accepted missing fit reference");}
         check(selectAnalyses("both") == Words({"tof", "tof_pairs", "efficiency"}), "Default analyses changed");
         check(selectAnalyses("tof,tof_pairs,tof") == Words({"tof", "tof_pairs"}), "Selection order/deduplication");
         rejects([] { selectAnalyses("adc_peaks"); }, "Removed absolute ADC analysis accepted");
         rejects([] { selectAnalyses("tof,unknown"); }, "Unknown analysis accepted");
         rejects([] { selectAnalyses("tof,"); }, "Empty analysis accepted");
+        const Words dual{"adc_time","adc_baseline","adc_baseline_gaussian","adc_signed_peaks"};
+        for(const auto& name:selectAnalyses("all")) {
+            const bool physical=has(coreAnalyses(),name)||has(dual,name)||name=="pmt_qtc_qtc";
+            const bool raw=has(diagnosticAnalyses(),name)||has(dual,name);
+            for(bool fromEvents:{false,true}) {
+                const bool supported=fromEvents?physical:raw;
+                if(supported)check(analysesForMode(name,fromEvents)==selectAnalyses(name),"mode lost analysis "+name);
+                else rejects([&]{analysesForMode(name,fromEvents);},"unsupported mode accepted "+name);
+            }
+        }
+        rejects([]{analysesForMode("both",false);},"default physics group accepted without flag");
+        rejects([]{analysesForMode("all,tof",false);},"all concealed explicit physics request");
+        rejects([]{analysesForMode("adc_time,timestamps",true);},"mixed unsupported group accepted");
+        check(analysesForMode("all",false).size()==22&&analysesForMode("all",true).size()==16,"all did not select supported modes");
+        for(const auto& name:dual)for(bool fromEvents:{false,true}) {
+            Words words{"1172","--analysis",name};if(fromEvents)words.push_back("--from-events");
+            const auto args=parseArgs(words,project);
+            const std::string expected=fromEvents?"physics":"rayraw";
+            check(args.adcTimeSource==expected&&args.adcBaselineSource==expected&&args.adcPeakSource==expected,"flag failed to determine ADC source");
+            if(name=="adc_time")check(args.adcTimeAxis==(fromEvents?"l0":"sample"),"default time axis disagrees with mode");
+        }
+        for(const auto& pair:std::vector<std::pair<std::string,std::string>>{{"adc_time","--adc-time-source"},{"adc_baseline","--adc-baseline-source"},{"adc_signed_peaks","--adc-peak-source"}}) {
+            rejects([&]{parseArgs({"1172","--analysis",pair.first,pair.second,"physics"},project);},"physics override bypassed missing flag");
+            rejects([&]{parseArgs({"1172","--from-events","--analysis",pair.first,pair.second,"rayraw"},project);},"rayraw override bypassed physics flag");
+            for(bool fromEvents:{false,true}) {
+                Words args{"1172","--analysis",pair.first,pair.second,fromEvents?"physics":"rayraw"};if(fromEvents)args.push_back("--from-events");
+                check(parseArgs(args,project).fromEvents==fromEvents,"compatible source alias rejected");
+            }
+        }
         const auto plan = [&](const Words& selected, const Json& c) {
             return diagnosticPlan(selected, c, "001172", "/decoded/run001172.root", "/decoded/rayraw0_run001172.tree.root",
                 {"/decoded/rayraw0_run001172.tree.root", "/decoded/rayraw1_run001172.tree.root", "/decoded/rayraw2_run001172.tree.root"}, "/results/001172");
@@ -180,9 +210,9 @@ int main(int argc, char** argv) {
         rejects([&]{validateHistogramOutput({{"bin_width",-1}});},"negative configured histogram width accepted");
         auto histogramConfig=config;histogramConfig["histogram_output"]={{"x_range",Json::array({-20,100})},{"bin_width",2}};
         const auto histogramPath=tmp.path/"histogram-analysis.json";writeJson(histogramPath,histogramConfig);
-        auto overrideHistogram=parseArgs({"1172","--analysis-config",histogramPath.string(),"--hist-bin-width","5"},project);applyOverrides(overrideHistogram);
+        auto overrideHistogram=parseArgs({"1172","--from-events","--analysis-config",histogramPath.string(),"--hist-bin-width","5"},project);applyOverrides(overrideHistogram);
         check(overrideHistogram.analysisSettings["histogram_output"]["bin_width"]==5&&overrideHistogram.analysisSettings["histogram_output"]["x_range"]==histogramConfig["histogram_output"]["x_range"],"histogram CLI/JSON precedence wrong");
-        auto pairOverride=parseArgs({"1172","--analysis","adc_baseline_pair_sums","--hist-bin-width","2"},project);applyOverrides(pairOverride);
+        auto pairOverride=parseArgs({"1172","--from-events","--analysis","adc_baseline_pair_sums","--hist-bin-width","2"},project);applyOverrides(pairOverride);
         check(pairOverride.analysisSettings["adc_baseline_pair_sums"]["bin_width"]==2,"global width did not override pair histogram creation");
         auto fixedSettings=config;fixedSettings["adc_baseline_pair_sums"]["fixed_calibration_root"]="saved_reference.root";
         check(validate(fixedSettings)["adc_baseline_pair_sums"]["fixed_calibration_root"]==resolved(tmp.path/"saved_reference.root").string(),"fixed calibration path resolution failed");
