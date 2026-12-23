@@ -87,6 +87,14 @@ void check(const fs::path& path, bool jets, bool wrap = false, bool wide = false
     TTreeReaderArray<Long64_t> lr(r, "lr_timestamp_ticks"), entry(r, "lr_entry");
     TTreeReaderArray<Bool_t> has(r, "lr_has_hit"), jetMatch(r, "jet_has_match"), hrHas(r, "hr_has_hit");
     TTreeReaderArray<double> dt(r, "lr_dt_ns"), rawDt(r, "lr_raw_dt_ns");
+    // hr_raw_dt_ns must be hr_dt_ns without the per-channel hr_sync_offsets shift.
+    std::vector<double> hrShift(19, std::nan(""));
+    { auto* table = file.Get<TTree>("hr_sync_offsets"); require(table && table->GetEntries() == 19, "missing HR offset table");
+      TTreeReader o(table); TTreeReaderValue<UInt_t> c(o, "channel"); TTreeReaderValue<double> s(o, "timestamp_shift_ns");
+      while (o.Next()) hrShift.at(*c) = *s; }
+    TTreeReaderArray<Long64_t> hrTime(r, "hr_timestamp_ticks");
+    TTreeReaderArray<double> hrDt(r, "hr_dt_ns"), hrRawDt(r, "hr_raw_dt_ns");
+    unsigned hrHits = 0;
     TTreeReaderValue<Long64_t> event1(r, "jet1_event_number"), event2(r, "jet2_event_number");
     TTreeReaderValue<Bool_t> overflow(r, "jet1_overflow");
     TTreeReaderValue<std::vector<UInt_t>> ch1(r, "jet1_tdc_lead_ch"), lead1(r, "jet1_tdc_lead"), trailCh1(r, "jet1_tdc_trail_ch"), trail1(r, "jet1_tdc_trail"), lead2(r, "jet2_tdc_lead");
@@ -95,6 +103,13 @@ void check(const fs::path& path, bool jets, bool wrap = false, bool wide = false
     while (r.Next()) {
         ++i; const Long64_t epoch = wrap ? (i <= 2 ? 16777215LL : 16777216LL) * 524288 * 1024 : 0;
         require(lr.GetSize() == 48 && has.GetSize() == 48 && *time == epoch + i * 102400LL * 1024, "bad LR length or event identity");
+        require(hrRawDt.GetSize() == 19, "bad HR raw length");
+        for (unsigned c = 0; c < 19; ++c) {
+            if (!hrHas[c]) { require(std::isnan(hrRawDt[c]), "HR raw time of a missing hit is not NaN"); continue; }
+            ++hrHits;
+            require(hrRawDt[c] == static_cast<double>(hrTime[c] - hrTime[8]) / 1024., "HR raw time differs from raw timestamps");
+            require(std::abs(hrDt[c] - hrRawDt[c] - hrShift[c]) < 1e-9, "HR corrected - raw differs from hr_sync_offsets");
+        }
         require(has[0] && has[1] && has[2] && std::abs(dt[0]) < 1e-9 && std::abs(dt[1]) < 1e-9 && dt[2] == 0, "existing LR semantics changed");
         require(has[4] == (wide && i <= 2) && !hrHas[9], "LR-only window or inclusive endpoint selection wrong");
         if (has[4]) require(dt[4] == (i % 2 ? -50 : 50), "LR endpoint time wrong");
@@ -114,6 +129,7 @@ void check(const fs::path& path, bool jets, bool wrap = false, bool wide = false
         require(lead2->size() == (jets && i == 2 ? 4u : 0u), "stream2 payload wrong");
     }
     require(r.GetEntryStatus() == TTreeReader::kEntryBeyondEnd && i == 4, "event read failed");
+    require(hrHits >= 4, "fixture lost the HR hits that test hr_raw_dt_ns");
     auto* offsets = file.Get<TTree>("lr_sync_offsets"); require(offsets && offsets->GetEntries() == 48, "missing LR offset table");
     TTreeReader o(offsets); TTreeReaderValue<UInt_t> ch(o,"channel"); TTreeReaderValue<double> shift(o,"timestamp_shift_ns");
     while(o.Next()) { if(*ch == 47) require(*shift == 35,"wrong LR47 offset"); if(*ch == 46) require(std::isnan(*shift),"uncalibrated offset should be NaN"); if(*ch == 2) require(*shift == 0,"L0 must stay unshifted"); }

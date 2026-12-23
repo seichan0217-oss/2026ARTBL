@@ -116,7 +116,7 @@ struct EventRow {
     std::array<Bool_t, hrNames.size()> hrHasHit{};
     std::array<Long64_t, hrNames.size()> hrTime{}, hrEntry{};
     std::array<UInt_t, hrNames.size()> hrHit{}, hrTot{};
-    std::array<Double_t, hrNames.size()> hrDt{}, hrQtc{};
+    std::array<Double_t, hrNames.size()> hrDt{}, hrRawDt{}, hrQtc{};
     std::array<Bool_t, 2> jetHasMatch{};
     std::array<Long64_t, 2> jetEntry{}, jetTime{};
     std::array<Double_t, 2> jetRawDt{}, jetCorrectedDt{};
@@ -149,6 +149,8 @@ struct EventRow {
         tree.Branch("hr_hit_index", hrHit.data(), "hr_hit_index[19]/i");
         tree.Branch("hr_tot", hrTot.data(), "hr_tot[19]/i");
         tree.Branch("hr_dt_ns", hrDt.data(), "hr_dt_ns[19]/D");
+        // Same hit as hr_dt_ns without hr_sync_offsets: raw HR timestamp - raw MCP HR8 timestamp.
+        tree.Branch("hr_raw_dt_ns", hrRawDt.data(), "hr_raw_dt_ns[19]/D");
         tree.Branch("hr_qtc_ns", hrQtc.data(), "hr_qtc_ns[19]/D");
         tree.Branch("jet_has_match", jetHasMatch.data(), "jet_has_match[2]/O");
         tree.Branch("jet_entry", jetEntry.data(), "jet_entry[2]/L");
@@ -218,6 +220,7 @@ struct EventRow {
         hrHit[ch] = hit ? hit->hit : 0;
         hrTot[ch] = hit ? hit->tot : 0;
         hrDt[ch] = hit ? (static_cast<long double>(hit->time - reference) + shiftNs * ticksPerNs) / ticksPerNs : missing;
+        hrRawDt[ch] = hit ? static_cast<double>(hit->time - reference) / ticksPerNs : missing;
         hrQtc[ch] = hit ? static_cast<double>(hit->tot) / ticksPerNs : missing;
     }
 
@@ -308,6 +311,8 @@ void writeConfig(const TimestampCommandPaths& paths, Options options, const std:
     std::string lrTimeDefinition = options.unique() ? "raw LR timestamp + lr_sync_offsets.timestamp_shift_ns - raw MCP HR8 timestamp" : "raw LR timestamp - raw MCP HR8 timestamp; legacy span selection";
     config.Branch("lr_offset_correction", &lrOffsetCorrected, "lr_offset_correction/O");
     config.Branch("lr_coincidence_time_definition", &lrTimeDefinition);
+    std::string hrTimeDefinition = "hr_dt_ns = raw HR timestamp + hr_sync_offsets.timestamp_shift_ns - raw MCP HR8 timestamp; hr_raw_dt_ns = same hit without the shift; hit chosen with the shift applied";
+    config.Branch("hr_time_definition", &hrTimeDefinition);
     config.Branch("lr_calibration_window_ns", &options.hrCalibration, "lr_calibration_window_ns/L");
     UInt_t lrChannels = lrChannelCount, schemaVersion = 2;
     std::string lrSupplementaryPolicy = "LR3..47: nearest offset-corrected leading hit to MCP HR8 within +/-lr_sync_window_ns; offsets from nearest raw hits within +/-hr_calibration_window_ns; no event veto; hit reuse follows hit_reuse_policy";
